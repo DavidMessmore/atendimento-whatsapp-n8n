@@ -1,7 +1,9 @@
 # Serviços do projeto. Use os scripts (scripts\subir.ps1) em vez de
 # chamar este arquivo direto: eles informam onde está o .env.
 #
-# O túnel (cloudflared) entra na Fase 4 e o HTTPS (caddy) na Fase 8.
+# O túnel (cloudflared) entra na Fase 4 e o HTTPS (caddy) na Fase 8. Os dois
+# só podem abrir /webhook/whatsapp para a internet: nunca o editor do n8n
+# nem o simulador.
 name: atendimento-whatsapp
 
 services:

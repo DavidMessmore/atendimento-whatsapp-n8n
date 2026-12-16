@@ -1,0 +1,213 @@
+{
+  "id": "atenderMensagem1",
+  "name": "atender-mensagem",
+  "nodes": [
+    {
+      "id": "no-1",
+      "name": "Quando for chamado",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "telefone",
+              "type": "string"
+            },
+            {
+              "name": "mensagem",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "no-2",
+      "name": "Buscar sessão",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (\n  SELECT row_to_json(s) FROM sessoes s WHERE telefone = $1\n) AS sessao;",
+        "options": {
+          "queryReplacement": "={{ [$json.telefone] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-3",
+      "name": "Motor do menu",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "motorMenu0000001",
+          "cachedResultName": "motor-menu"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "telefone": "={{ $('Quando for chamado').first().json.telefone }}",
+            "mensagem": "={{ $('Quando for chamado').first().json.mensagem }}",
+            "sessao": "={{ $json.sessao }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "telefone",
+              "displayName": "telefone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "mensagem",
+              "displayName": "mensagem",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            },
+            {
+              "id": "sessao",
+              "displayName": "sessao",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-4",
+      "name": "Salvar sessão",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO sessoes (telefone, estado, carrinho, atualizado_em)\nVALUES ($1, $2, $3::jsonb, now())\nON CONFLICT (telefone) DO UPDATE\nSET estado = excluded.estado,\n    carrinho = excluded.carrinho,\n    atualizado_em = excluded.atualizado_em\nRETURNING estado;",
+        "options": {
+          "queryReplacement": "={{ [$json.nova_sessao.telefone, $json.nova_sessao.estado, JSON.stringify($json.nova_sessao.carrinho)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-5",
+      "name": "Devolver respostas",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ { estado: $json.estado, respostas: $('Motor do menu').first().json.respostas } }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "no-6",
+      "name": "Nota 6",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -260
+      ],
+      "parameters": {
+        "content": "## atender-mensagem\nO caminho comum de **toda** mensagem, venha do simulador ou (na Fase 4) do WhatsApp: pega a sessão do cliente, chama o motor e guarda a sessão nova.",
+        "width": 620,
+        "height": 150
+      }
+    }
+  ],
+  "connections": {
+    "Quando for chamado": {
+      "main": [
+        [
+          {
+            "node": "Buscar sessão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar sessão": {
+      "main": [
+        [
+          {
+            "node": "Motor do menu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Motor do menu": {
+      "main": [
+        [
+          {
+            "node": "Salvar sessão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar sessão": {
+      "main": [
+        [
+          {
+            "node": "Devolver respostas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

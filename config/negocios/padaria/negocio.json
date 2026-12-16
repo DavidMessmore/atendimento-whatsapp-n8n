@@ -22,7 +22,13 @@
       "Vila Nova": 9.0
     }
   },
-  "menu_principal": ["ver_cardapio", "fazer_pedido", "duvidas", "atendente"],
+  "menu_principal": [
+    { "acao": "ver_cardapio", "titulo": "Ver cardápio" },
+    { "acao": "cardapio_completo", "titulo": "Ver cardápio completo" },
+    { "acao": "fazer_pedido", "titulo": "Fazer pedido" },
+    { "acao": "duvidas", "titulo": "Dúvidas" },
+    { "acao": "atendente", "titulo": "Falar com atendente" }
+  ],
   "cardapio_url": "",
   "textos": {
     "boas_vindas": "Olá! Aqui é o atendimento automático da Padaria Pão Dourado 🥖 Como posso ajudar?",

@@ -3,14 +3,14 @@ PAO01,Pão francês,Pães,0.90,un,sim,Pão francês fresquinho,Contém glúten,0
 PAO02,Pão de queijo,Pães,4.50,un,sim,Pão de queijo assado na hora,Contém leite e ovo,0,2
 PAO03,Pão integral,Pães,14.00,un,sim,Pão de forma integral de 500 g,Contém glúten,0,3
 PAO04,Baguete,Pães,9.50,un,sim,Baguete de casca crocante,Contém glúten,0,4
-SAL01,Coxinha de frango,Salgados,7.50,un,sim,Coxinha grande de frango,Contém glúten e leite,0,1
-SAL02,Empada de palmito,Salgados,8.00,un,sim,Empada com recheio de palmito,"Contém glúten, leite e ovo",0,2
-SAL03,Quiche de queijo,Salgados,12.00,un,não,Fatia de quiche,"Contém glúten, leite e ovo",0,3
-DOC01,Brigadeiro,Doces,3.50,un,sim,Brigadeiro tradicional,Contém leite,0,1
-DOC02,Sonho de creme,Doces,8.50,un,sim,Sonho recheado com creme,"Contém glúten, leite e ovo",0,2
-BOL01,Bolo de cenoura,Bolos,38.00,un,sim,Bolo caseiro com cobertura de chocolate,"Contém glúten, leite e ovo",4,1
-BEB01,Café coado,Bebidas,5.00,un,sim,Copo de 200 ml,,0,1
-BEB02,Suco de laranja,Bebidas,9.00,un,sim,Copo de 300 ml,,0,2
-ENC01,Bolo de aniversário,Encomendas,75.00,kg,sim,Massa branca com recheio de brigadeiro,"Contém glúten, leite e ovo",48,1
-ENC02,Cento de salgados,Encomendas,95.00,cento,sim,100 salgados de festa sortidos,"Contém glúten, leite e ovo",24,2
-ENC03,Cento de docinhos,Encomendas,110.00,cento,sim,100 docinhos de festa sortidos,Contém leite,24,3
+SAL01,Coxinha de frango,Salgados,7.50,un,sim,Coxinha grande de frango,Contém glúten e leite,0,5
+SAL02,Empada de palmito,Salgados,8.00,un,sim,Empada com recheio de palmito,"Contém glúten, leite e ovo",0,6
+SAL03,Quiche de queijo,Salgados,12.00,un,não,Fatia de quiche,"Contém glúten, leite e ovo",0,7
+DOC01,Brigadeiro,Doces,3.50,un,sim,Brigadeiro tradicional,Contém leite,0,8
+DOC02,Sonho de creme,Doces,8.50,un,sim,Sonho recheado com creme,"Contém glúten, leite e ovo",0,9
+BOL01,Bolo de cenoura,Bolos,38.00,un,sim,Bolo caseiro com cobertura de chocolate,"Contém glúten, leite e ovo",4,10
+BEB01,Café coado,Bebidas,5.00,un,sim,Copo de 200 ml,,0,11
+BEB02,Suco de laranja,Bebidas,9.00,un,sim,Copo de 300 ml,,0,12
+ENC01,Bolo de aniversário,Encomendas,75.00,kg,sim,Massa branca com recheio de brigadeiro,"Contém glúten, leite e ovo",48,13
+ENC02,Cento de salgados,Encomendas,95.00,cento,sim,100 salgados de festa sortidos,"Contém glúten, leite e ovo",24,14
+ENC03,Cento de docinhos,Encomendas,110.00,cento,sim,100 docinhos de festa sortidos,Contém leite,24,15

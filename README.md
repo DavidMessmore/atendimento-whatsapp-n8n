@@ -2,7 +2,7 @@
 
 Bot de atendimento por menus para pequenos negócios, feito com n8n e Postgres. **Não usa IA.** Para atender outro negócio, trocam-se a configuração e os dados, não os workflows.
 
-> Em construção: **Fase 0 (Base)** pronta. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
+> Em construção: **Fases 0 (Base) e 1 (Motor + simulador)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
 
 ## Como ligar (Windows)
 
@@ -14,9 +14,32 @@ Precisa do Docker Desktop aberto. No PowerShell, dentro da pasta do projeto:
 .\scripts\importar-catalogo.ps1  # coloca os dados de exemplo no banco
 ```
 
-Depois abra <http://localhost:5680>. Na primeira vez o n8n pede para criar uma conta de dono: ela existe só neste computador.
+Abra <http://localhost:5680>. Na primeira vez o n8n pede para criar uma conta de dono: ela existe só neste computador. Depois, leve os workflows para lá:
+
+```powershell
+.\scripts\n8n-import.ps1
+```
+
+## Como testar o atendimento
+
+Abra <http://localhost:5680/webhook/simulador> no Chrome ou no Edge: é uma tela de chat que faz o papel do WhatsApp.
+
+Para testar o código do motor (precisa do Node.js): `node --test n8n/code/*.test.js`
 
 Para desligar, sem perder dados: `.\scripts\parar.ps1`
+
+## Como uma mensagem anda pelos workflows
+
+```
+simulador ──► atender-mensagem ──► motor-menu ──► dados.* ──► Postgres
+             (sessão do cliente)  (o que responder)  (catálogo, dúvidas)
+```
+
+- **`atender-mensagem`** é o caminho comum: na Fase 4, o WhatsApp entra por ele também.
+- **`motor-menu`** decide o que o cliente quer, busca só os dados necessários e monta a resposta.
+- **`dados.*`** são os únicos que sabem de onde vem o catálogo (`DATA_SOURCE`).
+
+A lógica fica em `n8n/code/motor.js`, e o `n8n-import.ps1` copia esse arquivo para dentro dos nós. **Edite o arquivo, não o nó.**
 
 ## O que é cada peça
 
@@ -32,6 +55,7 @@ Para desligar, sem perder dados: `.\scripts\parar.ps1`
 | `dados/exemplos/<nome>/` | Catálogo, respostas e agenda em CSV, e a planilha modelo |
 | `infra/` | Docker e tabelas do banco |
 | `n8n/workflows/` | Workflows salvos para o Git |
+| `n8n/code/` | O código do motor, os testes e a tela do simulador |
 | `scripts/` | Comandos do dia a dia |
 
 ## Scripts
@@ -41,18 +65,21 @@ Para desligar, sem perder dados: `.\scripts\parar.ps1`
 | `criar-env.ps1` | Cria o `.env`; não mexe se ele já existir |
 | `subir.ps1` / `parar.ps1` | Liga / desliga |
 | `importar-catalogo.ps1 [-Pasta ...]` | Troca catálogo, respostas e agenda do banco pelos CSVs da pasta |
-| `n8n-import.ps1` | Leva `n8n/workflows/*.json` para o n8n (**substitui** os de mesmo id) |
+| `n8n-import.ps1` | Leva `n8n/workflows/*.json` para o n8n e publica (**substitui** os de mesmo id) |
 | `n8n-export.ps1` | Salva os workflows do n8n em `n8n/workflows/` |
 
 ## Dados do negócio
 
 - Os CSVs aceitam vírgula ou ponto e vírgula, e preço como `8.50` ou `8,50`. No Excel, salve como **CSV UTF-8**.
 - `disponivel` é `sim` ou `não`. `antecedencia_horas` é o prazo mínimo da encomenda.
+- `ordem` vale para o catálogo inteiro: a categoria que aparece primeiro é a que tem o menor número.
+- No `negocio.json`, `menu_principal` aceita as ações `ver_cardapio`, `cardapio_completo` (só aparece com `cardapio_url` preenchido), `fazer_pedido`, `duvidas` e `atendente`. O título é livre, com até 24 letras.
 - Na `agenda`, `dia_semana` vai de 0 (domingo) a 6 (sábado).
 - No `negocio.json`, `responsaveis` leva DDI + DDD + número, só dígitos. Dia fechado é uma lista vazia: `[]`.
 - Perfis e dados de clientes reais são ignorados pelo Git de propósito.
 
 ## Se der problema
 
+- **"Failed to fetch" no simulador**: abra no Chrome ou no Edge; navegadores embutidos em outros programas podem bloquear a página.
 - **"password authentication failed"**: o `.env` foi recriado, mas o banco antigo ainda usa a senha anterior. Volte o `.env` original.
 - **Porta em uso**: o projeto usa 5680 (n8n) e 5434 (Postgres).

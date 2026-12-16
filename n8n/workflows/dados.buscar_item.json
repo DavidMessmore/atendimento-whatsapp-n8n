@@ -1,0 +1,145 @@
+{
+  "id": "dadosBuscarItem1",
+  "name": "dados.buscar_item",
+  "nodes": [
+    {
+      "id": "no-1",
+      "name": "Quando for chamado",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "id",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "no-2",
+      "name": "A fonte é o Postgres?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $env.DATA_SOURCE }}",
+              "rightValue": "postgres",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-3",
+      "name": "Consultar no Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        460,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT coalesce(json_agg(linha), '[]') AS dados\nFROM (\n  SELECT *\n  FROM catalogo\n  WHERE id = $1\n) AS linha;",
+        "options": {
+          "queryReplacement": "={{ [$json.id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-4",
+      "name": "Google Sheets (Fase 3)",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        460,
+        120
+      ],
+      "parameters": {
+        "errorMessage": "=DATA_SOURCE=\"{{ $env.DATA_SOURCE }}\" ainda não funciona. Use DATA_SOURCE=postgres no .env (o Google Sheets entra na Fase 3)."
+      }
+    },
+    {
+      "id": "no-5",
+      "name": "Nota 5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -340
+      ],
+      "parameters": {
+        "content": "## dados.buscar_item\nUm item pelo id, mesmo que esteja indisponível.\n\nDevolve sempre **um** item: `{ dados: [...] }`. Quem chama não precisa saber se veio do Postgres ou de uma planilha.",
+        "width": 620,
+        "height": 190
+      }
+    }
+  ],
+  "connections": {
+    "Quando for chamado": {
+      "main": [
+        [
+          {
+            "node": "A fonte é o Postgres?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A fonte é o Postgres?": {
+      "main": [
+        [
+          {
+            "node": "Consultar no Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Sheets (Fase 3)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,477 @@
+{
+  "id": "motorMenu0000001",
+  "name": "motor-menu",
+  "nodes": [
+    {
+      "id": "no-1",
+      "name": "Quando for chamado",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "telefone",
+              "type": "string"
+            },
+            {
+              "name": "mensagem",
+              "type": "object"
+            },
+            {
+              "name": "sessao",
+              "type": "object"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "no-2",
+      "name": "Ler perfil do negócio",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "fileSelector": "=/projeto/config/negocios/{{ $env.BUSINESS_PROFILE }}/negocio.json",
+        "options": {}
+      }
+    },
+    {
+      "id": "no-3",
+      "name": "Perfil em JSON",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "fromJson",
+        "destinationKey": "negocio",
+        "options": {}
+      }
+    },
+    {
+      "id": "no-4",
+      "name": "1. Decidir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo motor.js (edite em n8n/code/, não aqui)\n// Motor do menu: decide o que responder a cada mensagem do cliente.\n//\n// Trabalha em dois passos, porque no meio deles o n8n busca os dados:\n//   1. decidir(entrada)          -> o que o cliente quer e qual consulta fazer\n//   2. montar(entrada, resultado) -> as respostas e a nova sessão\n//\n// Aqui não há acesso a banco nem a WhatsApp: só entra e sai informação.\n// É isso que permite testar tudo com \"node --test\".\n\nconst MINUTOS_DE_SESSAO = 30;\n\n// Limites das mensagens interativas do WhatsApp (conferidos em dez/2026)\nconst LIMITE = { opcoes: 10, botoes: 3, tituloOpcao: 24, descricaoOpcao: 72, tituloBotao: 20, texto: 1024 };\n\n// Cada item do menu principal leva ao id que o clique devolve\nconst ACOES_DO_MENU = {\n  ver_cardapio: 'cats:1',\n  fazer_pedido: 'cats:1',\n  cardapio_completo: 'link',\n  duvidas: 'duvidas:1',\n  atendente: 'atendente',\n};\n\nconst PALAVRAS_CHAVE = { menu: 'menu', cancelar: 'menu', atendente: 'atendente' };\n\n// ---------- Ajudantes ----------\n\n// \"  Atendênte \" -> \"atendente\"\nfunction normalizar(texto) {\n  return String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();\n}\n\nfunction cortar(texto, maximo) {\n  const letras = Array.from(String(texto));\n  return letras.length <= maximo ? letras.join('') : `${letras.slice(0, maximo - 1).join('').trimEnd()}…`;\n}\n\n// 1234.5 -> \"R$ 1.234,50\"\nfunction dinheiro(valor) {\n  const [inteiro, centavos] = Number(valor).toFixed(2).split('.');\n  return `R$ ${inteiro.replace(/\\B(?=(\\d{3})+$)/g, '.')},${centavos}`;\n}\n\n// Divide uma lista em páginas, deixando espaço para \"Ver mais\" e para o \"voltar\"\nfunction paginar(itens, pagina) {\n  const maximo = LIMITE.opcoes - 1; // 1 vaga é sempre do \"voltar\"\n  if (itens.length <= maximo) return { itens, proxima: null };\n  const porPagina = maximo - 1; // outra vaga para o \"Ver mais\"\n  const ultima = Math.ceil(itens.length / porPagina);\n  const atual = Math.min(Math.max(pagina, 1), ultima);\n  return {\n    itens: itens.slice((atual - 1) * porPagina, atual * porPagina),\n    proxima: atual < ultima ? atual + 1 : null,\n  };\n}\n\n// ---------- Tipos de resposta ----------\n\nfunction texto(conteudo) {\n  return { tipo: 'texto', texto: cortar(conteudo, LIMITE.texto) };\n}\n\nfunction botoes(conteudo, opcoes) {\n  return {\n    tipo: 'botoes',\n    texto: cortar(conteudo, LIMITE.texto),\n    botoes: opcoes.slice(0, LIMITE.botoes).map(([id, titulo]) => ({ id, titulo: cortar(titulo, LIMITE.tituloBotao) })),\n  };\n}\n\nfunction lista(conteudo, opcoes) {\n  return {\n    tipo: 'lista',\n    texto: cortar(conteudo, LIMITE.texto),\n    botao: 'Ver opções',\n    opcoes: opcoes.slice(0, LIMITE.opcoes).map(([id, titulo, descricao]) => ({\n      id,\n      titulo: cortar(titulo, LIMITE.tituloOpcao),\n      ...(descricao ? { descricao: cortar(descricao, LIMITE.descricaoOpcao) } : {}),\n    })),\n  };\n}\n\nfunction menuPrincipal(negocio, conteudo) {\n  const opcoes = negocio.menu_principal\n    .filter(({ acao }) => acao !== 'cardapio_completo' || negocio.cardapio_url)\n    .map(({ acao, titulo }) => {\n      if (!ACOES_DO_MENU[acao]) throw new Error(`negocio.json: ação desconhecida no menu_principal: \"${acao}\"`);\n      return [ACOES_DO_MENU[acao] + (acao === 'fazer_pedido' ? ':pedido' : ''), titulo];\n    });\n  return lista(conteudo, opcoes);\n}\n\n// ---------- Passo 1: o que o cliente quer? ----------\n\nfunction sessaoVale(sessao, agora) {\n  if (!sessao?.atualizado_em) return false;\n  return new Date(agora) - new Date(sessao.atualizado_em) < MINUTOS_DE_SESSAO * 60 * 1000;\n}\n\n// Os ids dos botões guardam tudo que é preciso (\"cat:2:Pães\" = página 2 de\n// Pães). Por isso um botão antigo, lá de cima da conversa, continua funcionando.\nfunction lerId(id) {\n  const [tipo, ...resto] = String(id).split(':');\n  const pagina = Number.parseInt(resto[0], 10) || 1;\n  switch (tipo) {\n    case 'menu':\n      return { acao: 'menu', consulta: 'nenhuma' };\n    case 'cats':\n      return { acao: 'categorias', consulta: 'listar_categorias', pagina };\n    case 'cat':\n      return { acao: 'itens', consulta: 'listar_itens', pagina, argumento: resto.slice(1).join(':') };\n    case 'item':\n      return { acao: 'item', consulta: 'buscar_item', argumento: resto.join(':') };\n    case 'duvidas':\n      return { acao: 'duvidas', consulta: 'respostas_frequentes', pagina };\n    case 'duvida':\n      return { acao: 'duvida', consulta: 'respostas_frequentes', argumento: resto.join(':') };\n    case 'link':\n      return { acao: 'link', consulta: 'nenhuma' };\n    case 'atendente':\n      return { acao: 'atendente', consulta: 'nenhuma' };\n    default:\n      return { acao: 'nao_entendi', consulta: 'nenhuma' };\n  }\n}\n\nfunction decidir({ mensagem, sessao, agora }) {\n  if (mensagem.id_do_botao) return lerId(mensagem.id_do_botao);\n\n  const palavra = PALAVRAS_CHAVE[normalizar(mensagem.texto)];\n  if (palavra === 'atendente') return lerId('atendente');\n  if (!sessaoVale(sessao, agora)) return { acao: 'boas_vindas', consulta: 'nenhuma' };\n  return lerId(palavra ?? 'nao_entendi');\n}\n\n// ---------- Passo 2: montar a resposta ----------\n\nconst TELAS = {\n  boas_vindas({ negocio }) {\n    const { boas_vindas, privacidade } = negocio.textos;\n    const conteudo = [boas_vindas, privacidade].filter(Boolean).join('\\n\\n');\n    return ['menu', menuPrincipal(negocio, conteudo)];\n  },\n\n  menu({ negocio }) {\n    return ['menu', menuPrincipal(negocio, 'Escolha uma opção:')];\n  },\n\n  nao_entendi({ negocio }) {\n    return ['menu', menuPrincipal(negocio, 'Não entendi 😅 Escolha uma opção:')];\n  },\n\n  categorias({ negocio, dados, pagina }) {\n    if (dados.length === 0) return ['menu', menuPrincipal(negocio, 'Não temos itens disponíveis agora. Posso ajudar com outra coisa?')];\n    const parte = paginar(dados, pagina);\n    const opcoes = parte.itens.map(({ categoria }) => [`cat:1:${categoria}`, categoria]);\n    if (parte.proxima) opcoes.push([`cats:${parte.proxima}`, 'Ver mais']);\n    opcoes.push(['menu', 'Menu principal']);\n    return ['categorias', lista('Escolha uma categoria:', opcoes)];\n  },\n\n  itens({ negocio, dados, pagina, argumento }) {\n    if (dados.length === 0) return ['menu', menuPrincipal(negocio, 'Essa categoria não tem itens disponíveis agora. Posso ajudar com outra coisa?')];\n    const parte = paginar(dados, pagina);\n    const opcoes = parte.itens.map((item) => [\n      `item:${item.id}`,\n      item.nome,\n      [dinheiro(item.preco), item.descricao].filter(Boolean).join(' · '),\n    ]);\n    if (parte.proxima) opcoes.push([`cat:${parte.proxima}:${argumento}`, 'Ver mais']);\n    opcoes.push(['cats:1', 'Voltar às categorias']);\n    return ['itens', lista(`${argumento}: escolha um item.`, opcoes)];\n  },\n\n  item({ negocio, dados }) {\n    const [item] = dados;\n    if (!item) return ['menu', menuPrincipal(negocio, 'Não encontrei esse item. Escolha uma opção:')];\n    const prazo = item.antecedencia_horas > 0 && `Encomendar com ${item.antecedencia_horas} horas de antecedência.`;\n    const conteudo = [\n      `*${item.nome}*`,\n      `${dinheiro(item.preco)} / ${item.unidade}`,\n      item.descricao,\n      item.alergenicos_ou_obs,\n      prazo,\n      !item.disponivel && 'Indisponível no momento.',\n    ].filter(Boolean).join('\\n');\n    // O botão \"Adicionar\" entra na Fase 2, junto com o carrinho.\n    return ['item', botoes(conteudo, [[`cat:1:${item.categoria}`, 'Voltar'], ['menu', 'Menu principal']])];\n  },\n\n  duvidas({ negocio, dados, pagina }) {\n    if (dados.length === 0) return ['menu', menuPrincipal(negocio, 'Ainda não temos respostas prontas. Posso ajudar com outra coisa?')];\n    const parte = paginar(dados, pagina);\n    const opcoes = parte.itens.map(({ pergunta_curta }) => [`duvida:${pergunta_curta}`, pergunta_curta]);\n    if (parte.proxima) opcoes.push([`duvidas:${parte.proxima}`, 'Ver mais']);\n    opcoes.push(['menu', 'Menu principal']);\n    return ['duvidas', lista('Qual é a sua dúvida?', opcoes)];\n  },\n\n  duvida({ negocio, dados, argumento }) {\n    const achada = dados.find(({ pergunta_curta }) => pergunta_curta === argumento);\n    if (!achada) return ['menu', menuPrincipal(negocio, 'Não encontrei essa resposta. Escolha uma opção:')];\n    return ['duvidas', botoes(achada.resposta, [['duvidas:1', 'Outras dúvidas'], ['menu', 'Menu principal']])];\n  },\n\n  link({ negocio }) {\n    if (!negocio.cardapio_url) return TELAS.menu({ negocio });\n    return ['menu', texto(`Aqui está o nosso cardápio completo: ${negocio.cardapio_url}`)];\n  },\n\n  // Na Fase 5 esta opção passa a chamar uma pessoa de verdade.\n  atendente() {\n    return ['menu', botoes('O atendimento por uma pessoa ainda não está ligado nesta versão de teste.', [['menu', 'Menu principal']])];\n  },\n};\n\nfunction montar({ telefone, sessao, agora }, { decisao, dados, negocio }) {\n  const [estado, ...respostas] = TELAS[decisao.acao]({ negocio, dados, ...decisao });\n  const carrinho = sessaoVale(sessao, agora) ? sessao.carrinho ?? {} : {};\n  return { respostas, nova_sessao: { telefone, estado, carrinho } };\n}\n// @fim\n\nconst entrada = $('Quando for chamado').first().json;\nreturn [{ json: decidir({ ...entrada, agora: $now.toISO() }) }];\n"
+      }
+    },
+    {
+      "id": "no-5",
+      "name": "Qual consulta?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.consulta }}",
+                    "rightValue": "listar_categorias",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "listar_categorias"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.consulta }}",
+                    "rightValue": "listar_itens",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "listar_itens"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.consulta }}",
+                    "rightValue": "buscar_item",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "buscar_item"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.consulta }}",
+                    "rightValue": "respostas_frequentes",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "respostas_frequentes"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "nenhuma"
+        }
+      }
+    },
+    {
+      "id": "no-6",
+      "name": "listar_categorias",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        -360
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dadosCategorias1",
+          "cachedResultName": "dados.listar_categorias"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-7",
+      "name": "listar_itens",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        -180
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dadosListarItens",
+          "cachedResultName": "dados.listar_itens"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "categoria": "={{ $json.argumento }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "categoria",
+              "displayName": "categoria",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-8",
+      "name": "buscar_item",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dadosBuscarItem1",
+          "cachedResultName": "dados.buscar_item"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ $json.argumento }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-9",
+      "name": "respostas_frequentes",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1140,
+        180
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "dadosRespostas01",
+          "cachedResultName": "dados.respostas_frequentes"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-10",
+      "name": "2. Montar resposta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo motor.js (edite em n8n/code/, não aqui)\n// Motor do menu: decide o que responder a cada mensagem do cliente.\n//\n// Trabalha em dois passos, porque no meio deles o n8n busca os dados:\n//   1. decidir(entrada)          -> o que o cliente quer e qual consulta fazer\n//   2. montar(entrada, resultado) -> as respostas e a nova sessão\n//\n// Aqui não há acesso a banco nem a WhatsApp: só entra e sai informação.\n// É isso que permite testar tudo com \"node --test\".\n\nconst MINUTOS_DE_SESSAO = 30;\n\n// Limites das mensagens interativas do WhatsApp (conferidos em dez/2026)\nconst LIMITE = { opcoes: 10, botoes: 3, tituloOpcao: 24, descricaoOpcao: 72, tituloBotao: 20, texto: 1024 };\n\n// Cada item do menu principal leva ao id que o clique devolve\nconst ACOES_DO_MENU = {\n  ver_cardapio: 'cats:1',\n  fazer_pedido: 'cats:1',\n  cardapio_completo: 'link',\n  duvidas: 'duvidas:1',\n  atendente: 'atendente',\n};\n\nconst PALAVRAS_CHAVE = { menu: 'menu', cancelar: 'menu', atendente: 'atendente' };\n\n// ---------- Ajudantes ----------\n\n// \"  Atendênte \" -> \"atendente\"\nfunction normalizar(texto) {\n  return String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();\n}\n\nfunction cortar(texto, maximo) {\n  const letras = Array.from(String(texto));\n  return letras.length <= maximo ? letras.join('') : `${letras.slice(0, maximo - 1).join('').trimEnd()}…`;\n}\n\n// 1234.5 -> \"R$ 1.234,50\"\nfunction dinheiro(valor) {\n  const [inteiro, centavos] = Number(valor).toFixed(2).split('.');\n  return `R$ ${inteiro.replace(/\\B(?=(\\d{3})+$)/g, '.')},${centavos}`;\n}\n\n// Divide uma lista em páginas, deixando espaço para \"Ver mais\" e para o \"voltar\"\nfunction paginar(itens, pagina) {\n  const maximo = LIMITE.opcoes - 1; // 1 vaga é sempre do \"voltar\"\n  if (itens.length <= maximo) return { itens, proxima: null };\n  const porPagina = maximo - 1; // outra vaga para o \"Ver mais\"\n  const ultima = Math.ceil(itens.length / porPagina);\n  const atual = Math.min(Math.max(pagina, 1), ultima);\n  return {\n    itens: itens.slice((atual - 1) * porPagina, atual * porPagina),\n    proxima: atual < ultima ? atual + 1 : null,\n  };\n}\n\n// ---------- Tipos de resposta ----------\n\nfunction texto(conteudo) {\n  return { tipo: 'texto', texto: cortar(conteudo, LIMITE.texto) };\n}\n\nfunction botoes(conteudo, opcoes) {\n  return {\n    tipo: 'botoes',\n    texto: cortar(conteudo, LIMITE.texto),\n    botoes: opcoes.slice(0, LIMITE.botoes).map(([id, titulo]) => ({ id, titulo: cortar(titulo, LIMITE.tituloBotao) })),\n  };\n}\n\nfunction lista(conteudo, opcoes) {\n  return {\n    tipo: 'lista',\n    texto: cortar(conteudo, LIMITE.texto),\n    botao: 'Ver opções',\n    opcoes: opcoes.slice(0, LIMITE.opcoes).map(([id, titulo, descricao]) => ({\n      id,\n      titulo: cortar(titulo, LIMITE.tituloOpcao),\n      ...(descricao ? { descricao: cortar(descricao, LIMITE.descricaoOpcao) } : {}),\n    })),\n  };\n}\n\nfunction menuPrincipal(negocio, conteudo) {\n  const opcoes = negocio.menu_principal\n    .filter(({ acao }) => acao !== 'cardapio_completo' || negocio.cardapio_url)\n    .map(({ acao, titulo }) => {\n      if (!ACOES_DO_MENU[acao]) throw new Error(`negocio.json: ação desconhecida no menu_principal: \"${acao}\"`);\n      return [ACOES_DO_MENU[acao] + (acao === 'fazer_pedido' ? ':pedido' : ''), titulo];\n    });\n  return lista(conteudo, opcoes);\n}\n\n// ---------- Passo 1: o que o cliente quer? ----------\n\nfunction sessaoVale(sessao, agora) {\n  if (!sessao?.atualizado_em) return false;\n  return new Date(agora) - new Date(sessao.atualizado_em) < MINUTOS_DE_SESSAO * 60 * 1000;\n}\n\n// Os ids dos botões guardam tudo que é preciso (\"cat:2:Pães\" = página 2 de\n// Pães). Por isso um botão antigo, lá de cima da conversa, continua funcionando.\nfunction lerId(id) {\n  const [tipo, ...resto] = String(id).split(':');\n  const pagina = Number.parseInt(resto[0], 10) || 1;\n  switch (tipo) {\n    case 'menu':\n      return { acao: 'menu', consulta: 'nenhuma' };\n    case 'cats':\n      return { acao: 'categorias', consulta: 'listar_categorias', pagina };\n    case 'cat':\n      return { acao: 'itens', consulta: 'listar_itens', pagina, argumento: resto.slice(1).join(':') };\n    case 'item':\n      return { acao: 'item', consulta: 'buscar_item', argumento: resto.join(':') };\n    case 'duvidas':\n      return { acao: 'duvidas', consulta: 'respostas_frequentes', pagina };\n    case 'duvida':\n      return { acao: 'duvida', consulta: 'respostas_frequentes', argumento: resto.join(':') };\n    case 'link':\n      return { acao: 'link', consulta: 'nenhuma' };\n    case 'atendente':\n      return { acao: 'atendente', consulta: 'nenhuma' };\n    default:\n      return { acao: 'nao_entendi', consulta: 'nenhuma' };\n  }\n}\n\nfunction decidir({ mensagem, sessao, agora }) {\n  if (mensagem.id_do_botao) return lerId(mensagem.id_do_botao);\n\n  const palavra = PALAVRAS_CHAVE[normalizar(mensagem.texto)];\n  if (palavra === 'atendente') return lerId('atendente');\n  if (!sessaoVale(sessao, agora)) return { acao: 'boas_vindas', consulta: 'nenhuma' };\n  return lerId(palavra ?? 'nao_entendi');\n}\n\n// ---------- Passo 2: montar a resposta ----------\n\nconst TELAS = {\n  boas_vindas({ negocio }) {\n    const { boas_vindas, privacidade } = negocio.textos;\n    const conteudo = [boas_vindas, privacidade].filter(Boolean).join('\\n\\n');\n    return ['menu', menuPrincipal(negocio, conteudo)];\n  },\n\n  menu({ negocio }) {\n    return ['menu', menuPrincipal(negocio, 'Escolha uma opção:')];\n  },\n\n  nao_entendi({ negocio }) {\n    return ['menu', menuPrincipal(negocio, 'Não entendi 😅 Escolha uma opção:')];\n  },\n\n  categorias({ negocio, dados, pagina }) {\n    if (dados.length === 0) return ['menu', menuPrincipal(negocio, 'Não temos itens disponíveis agora. Posso ajudar com outra coisa?')];\n    const parte = paginar(dados, pagina);\n    const opcoes = parte.itens.map(({ categoria }) => [`cat:1:${categoria}`, categoria]);\n    if (parte.proxima) opcoes.push([`cats:${parte.proxima}`, 'Ver mais']);\n    opcoes.push(['menu', 'Menu principal']);\n    return ['categorias', lista('Escolha uma categoria:', opcoes)];\n  },\n\n  itens({ negocio, dados, pagina, argumento }) {\n    if (dados.length === 0) return ['menu', menuPrincipal(negocio, 'Essa categoria não tem itens disponíveis agora. Posso ajudar com outra coisa?')];\n    const parte = paginar(dados, pagina);\n    const opcoes = parte.itens.map((item) => [\n      `item:${item.id}`,\n      item.nome,\n      [dinheiro(item.preco), item.descricao].filter(Boolean).join(' · '),\n    ]);\n    if (parte.proxima) opcoes.push([`cat:${parte.proxima}:${argumento}`, 'Ver mais']);\n    opcoes.push(['cats:1', 'Voltar às categorias']);\n    return ['itens', lista(`${argumento}: escolha um item.`, opcoes)];\n  },\n\n  item({ negocio, dados }) {\n    const [item] = dados;\n    if (!item) return ['menu', menuPrincipal(negocio, 'Não encontrei esse item. Escolha uma opção:')];\n    const prazo = item.antecedencia_horas > 0 && `Encomendar com ${item.antecedencia_horas} horas de antecedência.`;\n    const conteudo = [\n      `*${item.nome}*`,\n      `${dinheiro(item.preco)} / ${item.unidade}`,\n      item.descricao,\n      item.alergenicos_ou_obs,\n      prazo,\n      !item.disponivel && 'Indisponível no momento.',\n    ].filter(Boolean).join('\\n');\n    // O botão \"Adicionar\" entra na Fase 2, junto com o carrinho.\n    return ['item', botoes(conteudo, [[`cat:1:${item.categoria}`, 'Voltar'], ['menu', 'Menu principal']])];\n  },\n\n  duvidas({ negocio, dados, pagina }) {\n    if (dados.length === 0) return ['menu', menuPrincipal(negocio, 'Ainda não temos respostas prontas. Posso ajudar com outra coisa?')];\n    const parte = paginar(dados, pagina);\n    const opcoes = parte.itens.map(({ pergunta_curta }) => [`duvida:${pergunta_curta}`, pergunta_curta]);\n    if (parte.proxima) opcoes.push([`duvidas:${parte.proxima}`, 'Ver mais']);\n    opcoes.push(['menu', 'Menu principal']);\n    return ['duvidas', lista('Qual é a sua dúvida?', opcoes)];\n  },\n\n  duvida({ negocio, dados, argumento }) {\n    const achada = dados.find(({ pergunta_curta }) => pergunta_curta === argumento);\n    if (!achada) return ['menu', menuPrincipal(negocio, 'Não encontrei essa resposta. Escolha uma opção:')];\n    return ['duvidas', botoes(achada.resposta, [['duvidas:1', 'Outras dúvidas'], ['menu', 'Menu principal']])];\n  },\n\n  link({ negocio }) {\n    if (!negocio.cardapio_url) return TELAS.menu({ negocio });\n    return ['menu', texto(`Aqui está o nosso cardápio completo: ${negocio.cardapio_url}`)];\n  },\n\n  // Na Fase 5 esta opção passa a chamar uma pessoa de verdade.\n  atendente() {\n    return ['menu', botoes('O atendimento por uma pessoa ainda não está ligado nesta versão de teste.', [['menu', 'Menu principal']])];\n  },\n};\n\nfunction montar({ telefone, sessao, agora }, { decisao, dados, negocio }) {\n  const [estado, ...respostas] = TELAS[decisao.acao]({ negocio, dados, ...decisao });\n  const carrinho = sessaoVale(sessao, agora) ? sessao.carrinho ?? {} : {};\n  return { respostas, nova_sessao: { telefone, estado, carrinho } };\n}\n// @fim\n\nconst entrada = $('Quando for chamado').first().json;\nconst decisao = $('1. Decidir').first().json;\nconst { negocio } = $('Perfil em JSON').first().json;\n// Sem consulta, o que chega aqui é a própria decisão, que não tem \"dados\"\nconst dados = $input.first().json.dados ?? [];\nreturn [{ json: montar({ ...entrada, agora: $now.toISO() }, { decisao, dados, negocio }) }];\n"
+      }
+    },
+    {
+      "id": "no-11",
+      "name": "Nota 11",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -420
+      ],
+      "parameters": {
+        "content": "## motor-menu\nO cérebro do bot. Recebe `{ telefone, mensagem, sessao }` e devolve `{ respostas, nova_sessao }`.\n\n1. **Decidir**: o que o cliente quer?\n2. Busca só os dados necessários.\n3. **Montar resposta**: textos, listas e botões.\n\nO código dos dois nós é o arquivo `n8n/code/motor.js`.",
+        "width": 620,
+        "height": 270
+      }
+    }
+  ],
+  "connections": {
+    "Quando for chamado": {
+      "main": [
+        [
+          {
+            "node": "Ler perfil do negócio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler perfil do negócio": {
+      "main": [
+        [
+          {
+            "node": "Perfil em JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Perfil em JSON": {
+      "main": [
+        [
+          {
+            "node": "1. Decidir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Decidir": {
+      "main": [
+        [
+          {
+            "node": "Qual consulta?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qual consulta?": {
+      "main": [
+        [
+          {
+            "node": "listar_categorias",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "listar_itens",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "buscar_item",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "respostas_frequentes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "2. Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "listar_categorias": {
+      "main": [
+        [
+          {
+            "node": "2. Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "listar_itens": {
+      "main": [
+        [
+          {
+            "node": "2. Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "buscar_item": {
+      "main": [
+        [
+          {
+            "node": "2. Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "respostas_frequentes": {
+      "main": [
+        [
+          {
+            "node": "2. Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
