@@ -1,0 +1,16 @@
+# Segredos: NUNCA vão para o Git
+.env
+.env.*
+!.env.example
+
+# Perfis e dados de clientes reais ficam fora do Git (têm telefone de gente
+# de verdade). Só os exemplos fictícios entram.
+/config/negocios/*
+!/config/negocios/padaria/
+/dados/*
+!/dados/exemplos/
+
+# Arquivos temporários
+*.tmp
+*.log
+node_modules/

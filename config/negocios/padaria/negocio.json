@@ -1,0 +1,33 @@
+{
+  "nome": "Padaria Pão Dourado",
+  "ramo": "padaria",
+  "emoji": "🥖",
+  "responsaveis": ["5500000000000"],
+  "modos": ["pedido"],
+  "horario_funcionamento": {
+    "domingo": [{ "abre": "07:00", "fecha": "12:00" }],
+    "segunda": [{ "abre": "06:00", "fecha": "20:00" }],
+    "terca": [{ "abre": "06:00", "fecha": "20:00" }],
+    "quarta": [{ "abre": "06:00", "fecha": "20:00" }],
+    "quinta": [{ "abre": "06:00", "fecha": "20:00" }],
+    "sexta": [{ "abre": "06:00", "fecha": "20:00" }],
+    "sabado": [{ "abre": "06:00", "fecha": "18:00" }]
+  },
+  "feriados": ["2026-12-25", "2027-01-01"],
+  "entrega": {
+    "tipos": ["retirada", "entrega"],
+    "taxa_por_bairro": {
+      "Centro": 5.0,
+      "Jardim das Flores": 7.0,
+      "Vila Nova": 9.0
+    }
+  },
+  "menu_principal": ["ver_cardapio", "fazer_pedido", "duvidas", "atendente"],
+  "cardapio_url": "",
+  "textos": {
+    "boas_vindas": "Olá! Aqui é o atendimento automático da Padaria Pão Dourado 🥖 Como posso ajudar?",
+    "privacidade": "Usamos seu número e os dados que você enviar só para cuidar do seu atendimento.",
+    "fora_do_horario": "Agora estamos fechados, mas você já pode deixar uma encomenda para quando abrirmos.",
+    "despedida": "Obrigado pela preferência! Até logo."
+  }
+}

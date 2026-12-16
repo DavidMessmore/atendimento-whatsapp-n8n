@@ -1,0 +1,228 @@
+# SPEC 1: Atendimento no WhatsApp, PLANO BÁSICO (bot de menu, sem IA)
+
+> Especificação para construir em fases com um agente de programação (Claude Code).
+> O autor é programador iniciante e está estudando n8n: **explique em linguagem simples o que fizer e por quê**.
+>
+> **Este é o plano de entrada.** Não usa nenhuma IA, então **não tem custo de tokens**. O cliente navega por menus de botões e listas. O único custo variável é o da Meta (mensagens do WhatsApp acima da cota gratuita) e o servidor.
+> O **Plano IA** (`SPEC-2-plano-ia.md`) é construído **em cima deste**: mesma infraestrutura, mesmos dados, mesmo menu.
+
+---
+
+## 1. Objetivo
+
+Um **molde reutilizável** de atendimento no WhatsApp para pequenos negócios, que serve para vários ramos **só trocando a configuração e os dados**, sem mexer nos workflows:
+
+| Ramo (exemplos) | O que o cliente faz no WhatsApp | O que vira |
+|---|---|---|
+| Padaria | vê o cardápio, monta um pedido ou encomenda | **pedido** |
+| Restaurante | vê o cardápio, pede para retirar/entregar ou **reserva mesa** | **pedido** ou **reserva** |
+| Loja (cosméticos, roupas) | vê o catálogo e disponibilidade, monta um pedido | **pedido** |
+| Serviços (salão, clínica de estética) | escolhe serviço, dia e horário | **agendamento** |
+
+O bot **não fecha a venda sozinho**. Ele organiza tudo e gera uma **solicitação** (pedido, reserva ou agendamento) com status **"aguardando confirmação"**, que é enviada para **uma pessoa** do negócio confirmar. Isso vale para os dois planos.
+
+Entregas para o portfólio: roda 100% local, com 3 negócios de exemplo prontos (padaria, restaurante, loja de cosméticos).
+
+---
+
+## 2. Regras de trabalho
+
+1. **Uma fase por vez** (seção 11). No fim de cada fase: testes, commit, **parar** e mostrar como testar manualmente. Só seguir depois do ok do autor.
+2. **Windows + Docker Desktop** para desenvolvimento. Scripts em **PowerShell**. Produção em **Linux (VPS)** com os mesmos arquivos do Docker.
+3. **Portas locais** (o PC já usa 5678, 5679, 5433 e 8000): n8n **5680**, Postgres **5434** (só em `127.0.0.1`).
+4. **Nenhum segredo no Git.** Tudo no `.env` (no `.gitignore`); `.env.example` completo e comentado.
+5. **Workflows versionados** em `n8n/workflows/*.json`, sem credenciais. Scripts `scripts/n8n-import.ps1` e `scripts/n8n-export.ps1`.
+6. **Nada de valor escrito direto nos workflows** (nome do negócio, telefone, IDs de planilha, horários, textos): tudo vem da configuração (seção 4).
+7. **Antes de usar um nó do n8n ou um recurso da API do WhatsApp, confira na documentação atual** se nomes, limites e parâmetros estão iguais aos citados aqui. Se mudou, avise e proponha a alternativa.
+8. Não adicionar dependências ou serviços além dos listados sem perguntar.
+
+---
+
+## 3. Arquitetura
+
+```
+Cliente no WhatsApp
+   │  WhatsApp Cloud API (Meta)
+   ▼
+[local: túnel Cloudflare/ngrok]  [VPS: domínio + HTTPS (Caddy)]
+   ▼
+n8n ──► Motor do menu (máquina de estados)
+   │         │
+   │         ├── Adaptador de dados ──► Google Sheets  OU  Postgres
+   │         └── Sessões, carrinho e solicitações ──► Postgres
+   ▼
+Avisos para a pessoa do negócio (WhatsApp do responsável)
+```
+
+### Serviços (`infra/docker-compose.yml`)
+- **postgres** (imagem `pgvector/pgvector`, versão fixa, já pensando no Plano IA). Databases: `n8n` e `app`.
+- **n8n** (versão fixa) usando o Postgres.
+- **cloudflared** (perfil `tunnel`, só local): expõe o webhook para a Meta durante os testes.
+- **caddy** (perfil `prod`, só VPS): HTTPS automático com o domínio do cliente, na frente do n8n.
+
+---
+
+## 4. Configuração do negócio (o que muda de um cliente para outro)
+
+### 4.1 `.env` (técnico)
+```
+POSTGRES_USER=atendimento
+POSTGRES_PASSWORD=troque-esta-senha
+N8N_ENCRYPTION_KEY=gere-uma-chave-longa
+N8N_PUBLIC_URL=https://seu-tunel-ou-dominio
+WHATSAPP_ACCESS_TOKEN=
+WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_VERIFY_TOKEN=gere-um-texto-aleatorio
+DATA_SOURCE=sheets            # sheets | postgres
+GOOGLE_SHEET_ID=              # se DATA_SOURCE=sheets
+BUSINESS_PROFILE=padaria      # pasta em config/negocios/
+TZ=America/Bahia
+```
+
+### 4.2 Perfil do negócio (`config/negocios/<nome>/negocio.json`)
+Tudo que é "do negócio" fica aqui, e **trocar de cliente = trocar esta pasta + os dados**:
+- nome, saudação, emoji (opcional), WhatsApp(s) do(s) responsável(is);
+- **modos ligados:** `pedido`, `reserva`, `agendamento` (um ou mais);
+- horário de funcionamento por dia da semana, feriados;
+- tipos de entrega (retirada, entrega) e taxa por bairro, ou "não entrega";
+- textos fixos (boas-vindas, fora do horário, despedida);
+- itens do **menu principal** e a ordem;
+- **`cardapio_url` (opcional):** link do cardápio online que o negócio **já tem** (site próprio, Anota AI, Goomer, iFood etc.). Se estiver preenchido, o menu ganha a opção *Ver cardápio completo*, que só envia esse link. Não criar gerador de cardápio (fica no roadmap).
+
+Entregar 3 perfis de exemplo, **fictícios**: `padaria` (pedido + encomenda), `restaurante` (pedido + reserva), `cosmeticos` (pedido). Opcional: `salao` (agendamento).
+
+---
+
+## 5. Dados
+
+### 5.1 Adaptador de dados (requisito central)
+Os workflows **nunca** falam direto com o Sheets ou com o Postgres. Eles chamam **sub-workflows de dados** com a mesma entrada e saída, e o adaptador escolhe a fonte por `DATA_SOURCE`:
+
+| Sub-workflow | Faz |
+|---|---|
+| `dados.listar_categorias` | categorias com itens disponíveis |
+| `dados.listar_itens(categoria)` | itens da categoria |
+| `dados.buscar_item(id)` | um item |
+| `dados.respostas_frequentes()` | perguntas e respostas fixas |
+| `dados.horarios_livres(servico, data)` | para reserva/agendamento |
+| `dados.salvar_solicitacao(...)` | grava a solicitação |
+
+Assim, para um cliente novo: **se ele usa planilha**, aponta para a planilha dele; **se tem banco**, implementa o mesmo contrato no banco dele; **se não tem nada**, usa o Postgres do projeto e importa os dados dele (script `scripts/importar-catalogo.ps1` lendo CSV/Excel).
+
+### 5.2 Estrutura (igual em Sheets e Postgres)
+**Catálogo** (`catalogo`): `id, nome, categoria, preco, unidade, disponivel, descricao, alergenicos_ou_obs, antecedencia_horas, ordem`
+**Respostas** (`respostas`): `pergunta_curta, resposta, ordem` (horário, entrega, pagamento, endereço…)
+**Agenda** (`agenda`, só para reserva/agendamento): `servico, dia_semana, hora_inicio, hora_fim, intervalo_min, capacidade`
+**Solicitações** (`solicitacoes`): `id, criada_em, tipo (pedido/reserva/agendamento), telefone, nome, itens_json, total, entrega_tipo, endereco, data_hora_desejada, status, origem (basico/ia), observacoes`
+
+Status: `aguardando_confirmacao → confirmada → concluida`, ou `recusada` / `cancelada`.
+
+### 5.3 Só no Postgres (sempre)
+- `sessoes`: telefone, estado atual do menu, carrinho (JSON), atualizado_em (expira em 30 min sem resposta).
+- `mensagens_processadas`: id da mensagem do WhatsApp (a Meta pode reenviar).
+- `atendimento_humano`: telefone, ativo, desde, motivo.
+- `uso`: contagem de mensagens por dia (para o dono ver o movimento e para os limites).
+
+---
+
+## 6. Experiência no WhatsApp
+
+Usar **mensagens interativas** da Cloud API: **botões de resposta** (até 3 por mensagem) e **listas** (até 10 opções por lista). **Conferir os limites atuais na documentação da Meta**, inclusive o tamanho máximo dos títulos. Quando uma categoria tiver mais itens que o limite, paginar ("Ver mais").
+
+Fluxo do modo **pedido**:
+1. Qualquer mensagem → boas-vindas + **menu principal** (lista): *Ver cardápio/catálogo · Fazer pedido · Dúvidas · Falar com atendente*.
+2. Cardápio → lista de **categorias** → lista de **itens** (nome + preço) → detalhe do item com botões *Adicionar · Voltar*.
+3. Adicionar → pergunta a quantidade (botões 1, 2, 3 ou o cliente digita um número).
+4. Carrinho → botões *Continuar comprando · Finalizar · Limpar*.
+5. Finalizar → nome → retirada/entrega (e endereço/bairro) → horário desejado (respeitando `antecedencia_horas` e o horário de funcionamento).
+6. **Resumo calculado por código** (itens, total, taxa) → botões *Confirmar · Alterar · Cancelar*.
+7. Confirmar → grava a solicitação como `aguardando_confirmacao`, responde "recebemos, já já confirmamos" e **avisa o responsável** com o resumo e botões *Aceitar · Recusar*.
+8. O responsável aceita/recusa no próprio WhatsApp → o cliente recebe a resposta e o status muda.
+
+Modo **reserva/agendamento**: serviço (ou "mesa para quantas pessoas") → dia (próximos 7 dias com vaga) → horário livre (pela `agenda`, descontando as solicitações já confirmadas) → nome → resumo → confirmar → mesmo caminho dos passos 7 e 8.
+
+Outros:
+- **Ver cardápio completo** (só se `cardapio_url` existir): envia o link com uma frase curta. Para catálogos grandes, o perfil pode desligar o pedido dentro do chat e deixar só o link + dúvidas + atendente.
+- **Dúvidas:** lista com as `respostas` da planilha.
+- **Falar com atendente:** liga o modo humano; o bot para de responder aquele número até o responsável mandar `#bot <telefone>` ou passar 12 horas sem conversa.
+- **Texto livre** que o menu não entende: "Não entendi 😅" + menu principal. *(No Plano IA, é aqui que a IA entra.)*
+- **Fora do horário:** avisa o horário e permite só encomendas/agendamentos futuros.
+- Palavras-chave sempre ativas: `menu`, `cancelar`, `atendente`.
+
+---
+
+## 7. Workflows do n8n
+
+1. **`whatsapp-entrada`:** webhook da Meta (com verificação), ignora status, deduplica, checa modo humano, chama o **motor do menu** e envia a resposta.
+2. **`motor-menu`** (sub-workflow): recebe `{telefone, mensagem, sessao}` e devolve `{respostas[], nova_sessao}`. É uma **máquina de estados** com a lógica em nós *Code* cujo código fica em `n8n/code/` **com testes**. É chamado pelos dois canais abaixo.
+3. **`simulador`:** `POST /webhook/simular` com `{telefone, texto | id_do_botao}` → mesma lógica, devolve JSON. É assim que quase tudo é testado, sem WhatsApp.
+4. **`responsavel`:** trata as respostas do responsável (Aceitar/Recusar, `#bot`).
+5. **`resumo-diario`:** agendado; manda ao responsável as solicitações do dia, o total e as pendentes.
+6. **Sub-workflows de dados** (seção 5.1).
+
+---
+
+## 8. Custos e limites (o que dizer ao cliente)
+
+- **IA:** nenhum custo, não usa IA.
+- **WhatsApp (Meta):** cobra por mensagem enviada pela empresa, com uma cota mensal gratuita de mensagens de atendimento; mensagens de modelo (promoções, avisos fora da janela de 24 h) são cobradas. **Consultar a tabela oficial em BRL** antes de passar preço. O resumo diário e os avisos ao responsável também contam.
+- **Servidor:** um VPS pequeno do cliente (ver seção 10).
+- **Proteções:** no máximo `MAX_MSGS_POR_NUMERO_DIA` (padrão 60) respostas por número por dia; depois, só "um atendente vai continuar".
+
+---
+
+## 9. Testes
+
+1. Testes do código do motor (`n8n/code/*.test.js`): transições de estado, cálculo do total e da taxa, antecedência, horários livres, paginação de listas.
+2. **Roteiros de conversa** em `tests/roteiros/*.json` (pelo menos 15, cobrindo os 3 perfis) e o script `scripts/testar-roteiros.ps1`, que os roda pelo **simulador** e mostra um placar. Exemplos: pedido completo; carrinho com 3 itens e alteração; encomenda sem antecedência suficiente; reserva em horário lotado; atendente; mensagem repetida; sessão expirada; fora do horário.
+3. **Teste de adaptador:** os mesmos roteiros passam com `DATA_SOURCE=sheets` e com `DATA_SOURCE=postgres`.
+
+---
+
+## 10. Entrega para um cliente real (VPS do cliente)
+
+**O n8n roda numa instância do próprio cliente**, com as contas dele (WhatsApp Business, Google, servidor). O autor cria, configura e mantém os workflows. É o formato mais seguro em relação à licença do n8n (o cliente não usa a interface do n8n; ele recebe o atendimento funcionando).
+
+Documentar em `docs/IMPLANTACAO.md`:
+1. Contratar um VPS Linux pequeno **em nome do cliente**; instalar Docker.
+2. Domínio ou subdomínio apontando para o VPS; subir com o perfil `prod` (Caddy + HTTPS).
+3. Criar o perfil do negócio (`config/negocios/<cliente>/`) e conectar os dados: a planilha dele, o banco dele, ou importar para o Postgres.
+4. WhatsApp: conta comercial do cliente no Meta Business, número verificado, app na Meta, webhook apontando para o domínio.
+5. Rodar os roteiros de teste com o perfil do cliente antes de ligar.
+6. Backup diário do Postgres e checklist de manutenção.
+
+---
+
+## 11. Fases
+
+| Fase | Entrega | Como o autor testa |
+|---|---|---|
+| **0. Base** | docker-compose, `.env.example`, scripts, perfil `padaria`, planilha e CSVs de exemplo | subir o Docker e abrir o n8n em 127.0.0.1:5680 |
+| **1. Motor + simulador** | máquina de estados: menu principal, categorias, itens (dados no Postgres) | navegar pelo simulador |
+| **2. Carrinho e pedido** | carrinho, resumo, confirmação, solicitação gravada | fazer um pedido pelo simulador e ver a solicitação |
+| **3. Adaptador Google Sheets** | `DATA_SOURCE=sheets` com a planilha modelo | trocar a fonte e repetir o pedido |
+| **4. WhatsApp real** | túnel + Cloud API (número de teste da Meta) + botões e listas | usar pelo celular |
+| **5. Responsável** | avisos com Aceitar/Recusar, modo atendente, `#bot`, resumo diário | aceitar um pedido pelo WhatsApp |
+| **6. Reserva/agendamento** | perfil `restaurante` (reserva) e `salao` (agendamento) | reservar uma mesa |
+| **7. Perfil cosméticos + roteiros** | 3º perfil + `testar-roteiros.ps1` com os 3 perfis | rodar o placar |
+| **8. Implantação** | perfil `prod` (Caddy) + `docs/IMPLANTACAO.md` | revisão do passo a passo |
+| **9. Portfólio** | README (inglês e português) com o comparativo dos planos, diagrama, licença MIT, nada pessoal | revisão final |
+
+---
+
+## 12. Privacidade (LGPD)
+
+- Dados de exemplo **fictícios**; nenhum telefone ou nome real em arquivos, prints ou GIFs.
+- Guardar só o necessário; script `scripts/apagar-cliente.ps1 <telefone>` apaga sessões e dados pessoais das solicitações daquele número.
+- Mensagem de boas-vindas com um aviso curto de privacidade (texto no perfil do negócio).
+
+## Roadmap (fora do escopo agora)
+
+- Gerador de cardápio online a partir da planilha (página que monta o carrinho e abre o WhatsApp com o pedido escrito), para clientes que não têm cardápio por link.
+
+## 13. Pronto quando
+
+- Os 3 perfis de exemplo funcionam **só trocando** `BUSINESS_PROFILE` e os dados.
+- Sheets e Postgres passam nos mesmos roteiros.
+- Conversa real no WhatsApp funciona pelo túnel.
+- Nenhum token de IA é usado; nenhum segredo ou dado pessoal no repositório.
