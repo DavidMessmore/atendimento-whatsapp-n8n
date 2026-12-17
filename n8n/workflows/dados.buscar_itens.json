@@ -24,35 +24,70 @@
     },
     {
       "id": "no-2",
-      "name": "A fonte é o Postgres?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
+      "name": "Qual a fonte?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
       "position": [
         220,
         0
       ],
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
+        "rules": {
+          "values": [
             {
-              "id": "c1",
-              "leftValue": "={{ $env.DATA_SOURCE }}",
-              "rightValue": "postgres",
-              "operator": {
-                "type": "string",
-                "operation": "equals"
-              }
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $env.DATA_SOURCE }}",
+                    "rightValue": "postgres",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "postgres"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $env.DATA_SOURCE }}",
+                    "rightValue": "sheets",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sheets"
             }
-          ],
-          "combinator": "and"
+          ]
         },
-        "options": {}
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "outra"
+        }
       }
     },
     {
@@ -61,8 +96,8 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        460,
-        -100
+        480,
+        -160
       ],
       "parameters": {
         "operation": "executeQuery",
@@ -80,30 +115,86 @@
     },
     {
       "id": "no-4",
-      "name": "Google Sheets (Fase 3)",
-      "type": "n8n-nodes-base.stopAndError",
-      "typeVersion": 1,
+      "name": "Ler a planilha",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
       "position": [
-        460,
-        120
+        480,
+        20
       ],
       "parameters": {
-        "errorMessage": "=DATA_SOURCE=\"{{ $env.DATA_SOURCE }}\" ainda não funciona. Use DATA_SOURCE=postgres no .env (o Google Sheets entra na Fase 3)."
-      }
+        "authentication": "serviceAccount",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "catalogo"
+        },
+        "operation": "read",
+        "filtersUI": {},
+        "options": {
+          "outputFormatting": {
+            "values": {
+              "general": "UNFORMATTED_VALUE",
+              "date": "FORMATTED_STRING"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "googleSheets0001",
+          "name": "Google Sheets (conta de serviço)"
+        }
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
     },
     {
       "id": "no-5",
-      "name": "Nota 5",
+      "name": "Organizar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        20
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo calculos.js (edite em n8n/code/, não aqui)\n// Contas do atendimento: textos, dinheiro, carrinho e horários.\n// Só funções puras: recebem dados e devolvem dados.\n\nconst DIAS = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];\nconst NOMES_DOS_DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];\nconst MINUTO = 60 * 1000;\nconst DIA = 24 * 60 * MINUTO;\n\nconst QUANTIDADE_MAXIMA = 999;\nconst PREPARO_PADRAO_MIN = 30; // usado se o perfil não tiver \"preparo_minutos\"\nconst DIAS_OFERECIDOS = 7; // quantos dias abertos mostrar\nconst DIAS_PROCURADOS = 60; // até onde procurar dias abertos\nconst FOLGA_DA_SUGESTAO_MIN = 15; // para o horário sugerido não vencer enquanto o cliente lê\n\n// ---------- Texto ----------\n\n// \"  Atendênte \" -> \"atendente\"\nfunction normalizar(texto) {\n  return String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();\n}\n\nfunction cortar(texto, maximo) {\n  const letras = Array.from(String(texto));\n  return letras.length <= maximo ? letras.join('') : `${letras.slice(0, maximo - 1).join('').trimEnd()}…`;\n}\n\n// \"12\" ou \"12 unidades\" -> 12; qualquer outra coisa -> null\nfunction lerQuantidade(texto) {\n  const achou = normalizar(texto).match(/^(\\d{1,3})\\s*(un|unidades?|x)?$/);\n  const numero = achou ? Number(achou[1]) : 0;\n  return numero >= 1 && numero <= QUANTIDADE_MAXIMA ? numero : null;\n}\n\n// \"17h30\", \"17:30\", \"às 17h\", \"17\" -> \"17:30\" / \"17:00\"; não entendeu -> null\nfunction lerHora(texto) {\n  const achou = normalizar(texto).match(/^(?:as\\s+)?(\\d{1,2})(?:\\s*(?::|hs?|horas?)\\s*(\\d{2})?\\s*(?:min)?)?$/);\n  if (!achou) return null;\n  const [hora, minuto] = [Number(achou[1]), Number(achou[2] ?? 0)];\n  return hora <= 23 && minuto <= 59 ? `${doisDigitos(hora)}:${doisDigitos(minuto)}` : null;\n}\n\nfunction doisDigitos(numero) {\n  return String(numero).padStart(2, '0');\n}\n\n// ---------- Dinheiro (contas sempre em centavos, que são números inteiros) ----------\n\nfunction emCentavos(valor) {\n  return Math.round(Number(valor) * 100);\n}\n\n// 123450 -> \"R$ 1.234,50\"\nfunction dinheiro(centavos) {\n  const inteiro = String(Math.trunc(centavos / 100)).replace(/\\B(?=(\\d{3})+$)/g, '.');\n  return `R$ ${inteiro},${doisDigitos(centavos % 100)}`;\n}\n\n// ---------- Carrinho ----------\n\n// Junta o carrinho (id + quantidade) com os dados atuais do catálogo.\n// O preço nunca vem do carrinho: assim vale sempre o preço de agora.\nfunction calcularPedido(carrinho, catalogo, negocio) {\n  const porId = new Map(catalogo.map((item) => [item.id, item]));\n  const linhas = [];\n  let indisponiveis = 0;\n  for (const { id, qtd } of carrinho.itens ?? []) {\n    const item = porId.get(id);\n    if (!item?.disponivel) {\n      indisponiveis += 1;\n      continue;\n    }\n    const preco = emCentavos(item.preco);\n    linhas.push({ id, qtd, nome: item.nome, unidade: item.unidade, preco, subtotal: preco * qtd, antecedencia_horas: item.antecedencia_horas });\n  }\n  const subtotal = linhas.reduce((soma, linha) => soma + linha.subtotal, 0);\n  const taxas = negocio.entrega?.taxa_por_bairro ?? {};\n  const taxa = carrinho.entrega === 'entrega' && Object.hasOwn(taxas, carrinho.bairro ?? '') ? emCentavos(taxas[carrinho.bairro]) : 0;\n  return { linhas, indisponiveis, subtotal, taxa, total: subtotal + taxa };\n}\n\n// ---------- Datas ----------\n// Tudo na hora local do negócio. \"agora\" chega como \"2026-12-16T15:00:00-03:00\";\n// ficamos com a parte local e fazemos as contas como se fosse UTC, para o fuso\n// do servidor nunca interferir.\n\nfunction lerLocal(data) {\n  // Sem isto, o JavaScript tentaria adivinhar uma data até em \"lixo\"\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}/.test(data)) return NaN;\n  return Date.parse(`${data.slice(0, 16)}:00Z`);\n}\n\nfunction escreverLocal(ms) {\n  return new Date(ms).toISOString().slice(0, 16); // \"2026-12-16T15:00\"\n}\n\n// Horários de abrir e fechar do dia \"2026-12-16\", em ms. Fechado -> []\nfunction abertoNoDia(negocio, dia) {\n  if ((negocio.feriados ?? []).includes(dia)) return [];\n  const nome = DIAS[new Date(`${dia}T00:00:00Z`).getUTCDay()];\n  return (negocio.horario_funcionamento?.[nome] ?? []).map(({ abre, fecha }) => ({\n    abre: lerLocal(`${dia}T${abre}`),\n    fecha: lerLocal(`${dia}T${fecha}`),\n  }));\n}\n\nfunction estaAberto(negocio, agora) {\n  const momento = lerLocal(agora);\n  return abertoNoDia(negocio, agora.slice(0, 10)).some(({ abre, fecha }) => momento >= abre && momento < fecha);\n}\n\n// O mais cedo que dá para entregar, pelo item que precisa de mais prazo\nfunction primeiroMomento(negocio, linhas, agora) {\n  const preparo = negocio.entrega?.preparo_minutos ?? PREPARO_PADRAO_MIN;\n  const prazo = Math.max(preparo, ...linhas.map((linha) => linha.antecedencia_horas * 60));\n  return lerLocal(agora) + prazo * MINUTO;\n}\n\n// Opções do dia: a primeira meia hora possível e depois as horas cheias\nfunction horariosDoDia(negocio, dia, minimo) {\n  const opcoes = [];\n  for (const { abre, fecha } of abertoNoDia(negocio, dia)) {\n    const meiaHora = 30 * MINUTO;\n    const primeira = Math.ceil(Math.max(abre, minimo) / meiaHora) * meiaHora;\n    for (let hora = primeira; hora < fecha; hora = (Math.floor(hora / (2 * meiaHora)) + 1) * 2 * meiaHora) {\n      opcoes.push(escreverLocal(hora));\n    }\n  }\n  return opcoes;\n}\n\nfunction diasDisponiveis(negocio, minimo) {\n  const dias = [];\n  const inicio = lerLocal(`${escreverLocal(minimo).slice(0, 10)}T00:00`);\n  for (let i = 0; i < DIAS_PROCURADOS && dias.length < DIAS_OFERECIDOS; i += 1) {\n    const dia = escreverLocal(inicio + i * DIA).slice(0, 10);\n    if (horariosDoDia(negocio, dia, minimo).length > 0) dias.push(dia);\n  }\n  return dias;\n}\n\n// O horário mais cedo que vale a pena sugerir, ou null\nfunction sugerirHorario(negocio, minimo) {\n  const comFolga = minimo + FOLGA_DA_SUGESTAO_MIN * MINUTO;\n  const [dia] = diasDisponiveis(negocio, comFolga);\n  return dia ? horariosDoDia(negocio, dia, comFolga)[0] : null;\n}\n\n// Devolve '' se o horário serve, ou a explicação para o cliente\nfunction problemaDoHorario(negocio, quando, minimo) {\n  const momento = lerLocal(quando);\n  if (Number.isNaN(momento)) return 'Não entendi esse horário.';\n  if (momento < minimo) return `Esse horário é cedo demais para este pedido. O mais cedo é ${nomeDoDia(escreverLocal(minimo)).toLowerCase()}, às ${escreverLocal(minimo).slice(11)}.`;\n  const aberto = abertoNoDia(negocio, quando.slice(0, 10)).some(({ abre, fecha }) => momento >= abre && momento < fecha);\n  return aberto ? '' : 'Nesse horário estamos fechados.';\n}\n\n// \"2026-12-18\" -> \"Sexta (18/12)\"; com agora, usa \"Hoje\" e \"Amanhã\"\nfunction nomeDoDia(data, agora) {\n  const dia = data.slice(0, 10);\n  const ms = lerLocal(`${dia}T00:00`);\n  const distancia = agora ? (ms - lerLocal(`${agora.slice(0, 10)}T00:00`)) / DIA : null;\n  const nome = { 0: 'Hoje', 1: 'Amanhã' }[distancia] ?? NOMES_DOS_DIAS[new Date(ms).getUTCDay()];\n  return `${nome} (${dia.slice(8, 10)}/${dia.slice(5, 7)})`;\n}\n// @fim\n\n// @arquivo planilha.js (edite em n8n/code/, não aqui)\n// Transforma as linhas da planilha do Google no mesmo formato que o Postgres\n// devolve. Assim o resto do bot não sabe de onde vieram os dados.\n//\n// Planilha é editada à mão, então erros acontecem. Uma linha com problema é\n// ignorada e vira um aviso: ela não pode parar o atendimento.\n\n// \"Preço \" e \"preco\" são a mesma coluna\nfunction arrumarLinha(linha) {\n  return Object.fromEntries(Object.entries(linha).map(([coluna, valor]) => [\n    normalizar(coluna),\n    typeof valor === 'string' ? valor.trim() : valor ?? '',\n  ]));\n}\n\n// Lê uma aba: confere as colunas, pula linhas vazias e passa cada uma por\n// \"ler\", que devolve o registro pronto ou um texto dizendo o que está errado.\nfunction lerAba(aba, linhas, obrigatorias, ler) {\n  const avisos = [];\n  const dados = [];\n  const vistos = new Set();\n  const arrumadas = linhas.map(arrumarLinha);\n  const colunas = new Set(arrumadas.flatMap(Object.keys));\n  const faltam = obrigatorias.filter((coluna) => !colunas.has(coluna));\n  arrumadas.forEach((linha, i) => {\n    const { row_number: numero = i + 2, ...valores } = linha;\n    if (Object.values(valores).every((valor) => valor === '')) return;\n    if (faltam.length > 0) throw new Error(`Aba \"${aba}\": falta a coluna ${faltam.join(', ')}`);\n\n    const vazia = obrigatorias.find((coluna) => (linha[coluna] ?? '') === '');\n    const lido = vazia ? `a coluna ${vazia} está vazia` : ler(linha);\n    const chave = String(linha[obrigatorias[0]]);\n    if (typeof lido === 'string') avisos.push(`Aba \"${aba}\", linha ${numero}, ignorada: ${lido}`);\n    else if (vistos.has(chave)) avisos.push(`Aba \"${aba}\", linha ${numero}, ignorada: ${obrigatorias[0]} \"${chave}\" repetido`);\n    else {\n      vistos.add(chave);\n      dados.push(lido);\n    }\n  });\n  return { dados, avisos };\n}\n\n// 8.5, \"8,50\" ou \"R$ 1.234,50\" -> número com duas casas; null se não der\nfunction lerPreco(valor) {\n  let texto = String(valor).replace(/[R$\\s]/g, '');\n  if (typeof valor === 'number') texto = valor.toFixed(2);\n  else if (texto.includes(',')) texto = texto.replaceAll('.', '').replace(',', '.');\n  return /^\\d+(\\.\\d{1,2})?$/.test(texto) ? Number(texto) : null;\n}\n\n// Célula vazia vale 0; null se não for um número inteiro\nfunction lerInteiro(valor) {\n  if (valor === '') return 0;\n  return /^\\d+$/.test(String(valor)) ? Number(valor) : null;\n}\n\nfunction lerSimNao(valor) {\n  const texto = normalizar(valor);\n  if (['sim', 's', 'true', 'verdadeiro', '1'].includes(texto)) return true;\n  if (['nao', 'n', 'false', 'falso', '0'].includes(texto)) return false;\n  return null;\n}\n\nconst porOrdem = (campo) => (a, b) => a.ordem - b.ordem || a[campo].localeCompare(b[campo], 'pt-BR');\n\nfunction lerCatalogo(linhas) {\n  const { dados, avisos } = lerAba('catalogo', linhas, ['id', 'nome', 'categoria', 'preco', 'disponivel'], (linha) => {\n    const preco = lerPreco(linha.preco);\n    const disponivel = lerSimNao(linha.disponivel);\n    const antecedencia = lerInteiro(linha.antecedencia_horas ?? '');\n    const ordem = lerInteiro(linha.ordem ?? '');\n    if (preco === null) return `preço inválido \"${linha.preco}\"`;\n    if (disponivel === null) return `em disponivel, use sim ou não (veio \"${linha.disponivel}\")`;\n    if (antecedencia === null) return `antecedencia_horas inválida \"${linha.antecedencia_horas}\"`;\n    if (ordem === null) return `ordem inválida \"${linha.ordem}\"`;\n    return {\n      id: String(linha.id),\n      nome: String(linha.nome),\n      categoria: String(linha.categoria),\n      preco,\n      unidade: String(linha.unidade || 'un'),\n      disponivel,\n      descricao: String(linha.descricao ?? ''),\n      alergenicos_ou_obs: String(linha.alergenicos_ou_obs ?? ''),\n      antecedencia_horas: antecedencia,\n      ordem,\n    };\n  });\n  return { dados: dados.sort(porOrdem('nome')), avisos };\n}\n\nfunction lerRespostas(linhas) {\n  const { dados, avisos } = lerAba('respostas', linhas, ['pergunta_curta', 'resposta'], (linha) => {\n    const ordem = lerInteiro(linha.ordem ?? '');\n    if (ordem === null) return `ordem inválida \"${linha.ordem}\"`;\n    return { pergunta_curta: String(linha.pergunta_curta), resposta: String(linha.resposta), ordem };\n  });\n  return { dados: dados.sort(porOrdem('pergunta_curta')), avisos };\n}\n\n// As mesmas consultas que os workflows dados.* fazem no Postgres\nconst consultas = {\n  listar_categorias(linhas) {\n    const { dados, avisos } = lerCatalogo(linhas);\n    // O catálogo já vem em ordem: a categoria entra onde aparece primeiro\n    const nomes = [...new Set(dados.filter((item) => item.disponivel).map((item) => item.categoria))];\n    return { dados: nomes.map((categoria) => ({ categoria })), avisos };\n  },\n  listar_itens(linhas, { categoria }) {\n    const { dados, avisos } = lerCatalogo(linhas);\n    return { dados: dados.filter((item) => item.disponivel && (!categoria || item.categoria === categoria)), avisos };\n  },\n  buscar_itens(linhas, { ids }) {\n    const { dados, avisos } = lerCatalogo(linhas);\n    return { dados: dados.filter((item) => ids.includes(item.id)), avisos };\n  },\n  respostas_frequentes(linhas) {\n    const { dados, avisos } = lerRespostas(linhas);\n    return { dados: dados.map(({ pergunta_curta, resposta }) => ({ pergunta_curta, resposta })), avisos };\n  },\n};\n\n// Linha da aba \"solicitacoes\": uma cópia do pedido para o dono acompanhar\nfunction linhaDaSolicitacao({ id, status }, solicitacao, criadaEm) {\n  const { itens_json = [], ...resto } = solicitacao;\n  const naPlanilha = (momento) => String(momento ?? '').slice(0, 16).replace(/^(\\d{4})-(\\d\\d)-(\\d\\d)T/, '$3/$2/$1 ');\n  return {\n    ...Object.fromEntries(Object.entries(resto).map(([coluna, valor]) => [coluna, valor ?? ''])),\n    id,\n    status,\n    criada_em: naPlanilha(criadaEm),\n    data_hora_desejada: naPlanilha(solicitacao.data_hora_desejada),\n    itens: itens_json.map(({ quantidade, nome }) => `${quantidade}x ${nome}`).join(', '),\n    itens_json: JSON.stringify(itens_json),\n  };\n}\n// @fim\n\nconst linhas = $input.all().map(({ json }) => json);\nconst pedido = $('Quando for chamado').first().json;\n// Devolve { dados, avisos }. Os avisos são as linhas com erro, que ficaram de fora.\nreturn [{ json: consultas.buscar_itens(linhas, pedido) }];\n"
+      }
+    },
+    {
+      "id": "no-6",
+      "name": "Fonte desconhecida",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        480,
+        200
+      ],
+      "parameters": {
+        "errorMessage": "=DATA_SOURCE=\"{{ $env.DATA_SOURCE }}\" não existe. No .env, use postgres ou sheets."
+      }
+    },
+    {
+      "id": "no-7",
+      "name": "Nota 7",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
         -20,
-        -340
+        -400
       ],
       "parameters": {
-        "content": "## dados.buscar_itens\nUm ou mais itens pelos ids, mesmo os indisponíveis. O carrinho usa para ter sempre o preço de agora.\n\nDevolve sempre **um** item: `{ dados: [...] }`. Quem chama não precisa saber se veio do Postgres ou de uma planilha.",
+        "content": "## dados.buscar_itens\nUm ou mais itens pelos ids, mesmo os indisponíveis. O carrinho usa para ter sempre o preço de agora.\n\nDevolve sempre **um** item: `{ dados: [...] }`. Quem chama não precisa saber se veio do Postgres ou da planilha (aba `catalogo`).",
         "width": 620,
-        "height": 190
+        "height": 200
       }
     }
   ],
@@ -112,14 +203,14 @@
       "main": [
         [
           {
-            "node": "A fonte é o Postgres?",
+            "node": "Qual a fonte?",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "A fonte é o Postgres?": {
+    "Qual a fonte?": {
       "main": [
         [
           {
@@ -130,7 +221,25 @@
         ],
         [
           {
-            "node": "Google Sheets (Fase 3)",
+            "node": "Ler a planilha",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fonte desconhecida",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler a planilha": {
+      "main": [
+        [
+          {
+            "node": "Organizar",
             "type": "main",
             "index": 0
           }

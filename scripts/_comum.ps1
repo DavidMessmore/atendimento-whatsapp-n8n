@@ -25,6 +25,16 @@ function Get-ValorEnv([string]$Nome) {
     return ''
 }
 
+# Troca um valor do .env, sem mexer no resto do arquivo.
+function Set-ValorEnv([string]$Nome, [string]$Valor) {
+    $achou = $false
+    $linhas = foreach ($linha in [System.IO.File]::ReadAllLines($ArquivoEnv)) {
+        if ($linha -match "^\s*$Nome\s*=") { $achou = $true; "$Nome=$Valor" } else { $linha }
+    }
+    if (-not $achou) { $linhas = @($linhas) + "$Nome=$Valor" }
+    [System.IO.File]::WriteAllText($ArquivoEnv, (($linhas -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
+}
+
 # Executa um arquivo .sql dentro do Postgres, no banco "app".
 # Tudo ou nada: se uma linha falhar, nada é gravado.
 function Invoke-ArquivoSql([string]$CaminhoNoContainer) {

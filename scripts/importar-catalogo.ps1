@@ -1,12 +1,14 @@
-﻿# Coloca catálogo, respostas e agenda (arquivos CSV) no Postgres.
+﻿# Coloca catálogo, respostas e agenda (CSV ou Excel) no Postgres.
 # ATENÇÃO: substitui o que estava nessas tabelas. Se houver qualquer erro
 # nos arquivos, nada muda. Solicitações de clientes nunca são tocadas.
 #
 # Uso:  scripts\importar-catalogo.ps1                      (exemplo do perfil ativo)
-#       scripts\importar-catalogo.ps1 -Pasta C:\minha\pasta
-param([string]$Pasta)
+#       scripts\importar-catalogo.ps1 -Pasta C:\minha\pasta       (com os 3 CSVs)
+#       scripts\importar-catalogo.ps1 -Excel C:\minha\planilha.xlsx (com as 3 abas)
+param([string]$Pasta, [string]$Excel)
 . (Join-Path $PSScriptRoot '_comum.ps1')
 
+if ($Pasta -and $Excel) { throw 'Use -Pasta ou -Excel, não os dois.' }
 if (-not $Pasta) {
     $Pasta = Join-Path $Raiz "dados\exemplos\$(Get-ValorEnv 'BUSINESS_PROFILE')"
 }
@@ -36,6 +38,14 @@ function ConvertTo-SimNao([string]$Valor, [string]$Onde) {
 $temp = Join-Path ([System.IO.Path]::GetTempPath()) ("catalogo-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $temp | Out-Null
 try {
+    if ($Excel) {
+        if (-not (Test-Path -LiteralPath $Excel -PathType Leaf)) { throw "Arquivo não encontrado: $Excel" }
+        $Pasta = Join-Path $temp 'excel'
+        Invoke-Compose cp (Resolve-Path -LiteralPath $Excel).ProviderPath n8n:/tmp/importar.xlsx
+        Invoke-Compose exec -T n8n node /projeto/n8n/ferramentas/excel-para-csv.js /tmp/importar.xlsx /tmp/importar-excel
+        Invoke-Compose cp n8n:/tmp/importar-excel $Pasta
+        Invoke-Compose exec -T -u root n8n rm -rf /tmp/importar.xlsx /tmp/importar-excel
+    }
     $sql = @()
     $contagem = @()
     foreach ($tabela in $Tabelas.Keys) {

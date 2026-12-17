@@ -117,6 +117,11 @@ Assim, para um cliente novo: **se ele usa planilha**, aponta para a planilha del
 
 Status: `aguardando_confirmacao → confirmada → concluida`, ou `recusada` / `cancelada`.
 
+**Como ficou na Fase 3:** a solicitação é sempre gravada no **Postgres**, que é o oficial (dele sai o número do pedido). Com `DATA_SOURCE=sheets`, uma **cópia** vai para a aba `solicitacoes`, que tem uma coluna a mais, `itens`, para o dono ler sem JSON. Se a cópia falhar, o pedido não se perde. Linha da planilha com erro é ignorada com aviso.
+
+- **Fase 4:** se o Google estiver fora do ar, o cliente precisa receber um "tente de novo em instantes" em vez de silêncio.
+- **Fase 5:** quando o status mudar, atualizar também a cópia na planilha e avisar o responsável das linhas ignoradas.
+
 ### 5.3 Só no Postgres (sempre)
 - `sessoes`: telefone, estado atual do menu, carrinho (JSON), atualizado_em (expira em 30 min sem resposta).
 - `mensagens_processadas`: id da mensagem do WhatsApp (a Meta pode reenviar).
@@ -244,7 +249,7 @@ Documentar em `docs/IMPLANTACAO.md`:
 ## 12. Privacidade (LGPD)
 
 - Dados de exemplo **fictícios**; nenhum telefone ou nome real em arquivos, prints ou GIFs.
-- Guardar só o necessário; script `scripts/apagar-cliente.ps1 <telefone>` apaga sessões e dados pessoais das solicitações daquele número.
+- Guardar só o necessário; script `scripts/apagar-cliente.ps1 <telefone>` apaga sessões e dados pessoais das solicitações daquele número, **inclusive na aba `solicitacoes` da planilha**.
 - Mensagem de boas-vindas com um aviso curto de privacidade (texto no perfil do negócio).
 
 ## Roadmap (fora do escopo agora)

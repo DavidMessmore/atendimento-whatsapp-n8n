@@ -2,7 +2,7 @@
 
 Bot de atendimento por menus para pequenos negócios, feito com n8n e Postgres. **Não usa IA.** Para atender outro negócio, trocam-se a configuração e os dados, não os workflows.
 
-> Em construção: **Fases 0 (Base), 1 (Motor + simulador) e 2 (Carrinho e pedido)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
+> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido) e 3 (Google Sheets)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
 
 ## Como ligar (Windows)
 
@@ -37,17 +37,51 @@ Para desligar, sem perder dados: `.\scripts\parar.ps1`
 ## Como uma mensagem anda pelos workflows
 
 ```
-simulador ──► atender-mensagem ──► motor-menu ──► dados.* ──► Postgres
+simulador ──► atender-mensagem ──► motor-menu ──► dados.* ──► Postgres OU planilha
              (sessão do cliente)  (o que responder)  (catálogo, dúvidas)
                     │
-                    └──► dados.salvar_solicitacao ──► Postgres (só ao confirmar)
+                    └──► dados.salvar_solicitacao ──► Postgres (só ao confirmar) + cópia na planilha
 ```
 
 - **`atender-mensagem`** é o caminho comum: na Fase 4, o WhatsApp entra por ele também.
 - **`motor-menu`** decide o que o cliente quer, busca só os dados necessários e monta a resposta.
 - **`dados.*`** são os únicos que sabem de onde vem o catálogo (`DATA_SOURCE`).
 
-A lógica fica em `n8n/code/`: `motor.js` tem as telas, `leitura.js` entende o que o cliente escreve (regras fixas, sem IA) e `calculos.js` faz as contas. O `n8n-import.ps1` copia os três para dentro dos nós. **Edite o arquivo, não o nó.**
+A lógica fica em `n8n/code/`: `motor.js` tem as telas, `leitura.js` entende o que o cliente escreve (regras fixas, sem IA) e `calculos.js` faz as contas e `planilha.js` lê a planilha. O `n8n-import.ps1` copia tudo para dentro dos nós. **Edite o arquivo, não o nó.**
+
+## Usar uma planilha do Google no lugar do banco
+
+É de graça, não pede cartão e só se faz uma vez por cliente. O bot entra na planilha com uma **conta de serviço**: um "usuário robô" que só enxerga o que você compartilhar com ele.
+
+**1. A planilha**
+
+1. No [Google Drive](https://drive.google.com), envie o arquivo `dados/exemplos/padaria/planilha-modelo.xlsx` e abra.
+2. Use **Arquivo > Salvar como Planilhas Google**. O bot não lê o arquivo do Excel, só essa cópia nova.
+
+**2. O robô**
+
+1. Abra o [Google Cloud](https://console.cloud.google.com/projectcreate) e crie um projeto com qualquer nome.
+2. Ative as duas APIs nesse projeto: [Google Sheets](https://console.cloud.google.com/apis/library/sheets.googleapis.com) e [Google Drive](https://console.cloud.google.com/apis/library/drive.googleapis.com).
+3. Em [Contas de serviço](https://console.cloud.google.com/iam-admin/serviceaccounts), crie uma conta com qualquer nome. Não precisa dar nenhum papel.
+4. Clique na conta criada e vá em **Chaves > Adicionar chave > Criar nova chave > JSON**. Um arquivo é baixado. **Ele é uma senha:** não mande para ninguém nem salve na pasta do projeto.
+5. Copie o e-mail da conta (termina em `iam.gserviceaccount.com`) e compartilhe a planilha com ele, como **Editor**.
+
+**3. Ligar**
+
+```powershell
+.\scripts\conectar-planilha.ps1 -Chave "C:\caminho\da\chave.json" -Planilha "link da planilha"
+```
+
+Ele confere tudo antes. Se faltar algo, diz o que é e não muda nada. Para alternar depois: `.\scripts\trocar-fonte.ps1 postgres` ou `sheets`.
+
+**Como funciona no dia a dia**
+
+- Mudou o preço ou marcou `não` em `disponivel`? Já vale na próxima mensagem do cliente.
+- Linha com erro (preço "a combinar", por exemplo) fica de fora e as outras continuam. Para ver os avisos, rode o `conectar-planilha.ps1` de novo ou abra a execução no n8n, no nó "Organizar".
+- Não mude os nomes das abas nem das colunas.
+- O pedido é gravado no banco, que é o oficial, e **copiado** para a aba `solicitacoes`. Mudar o status na planilha não muda no banco. Essa aba tem dados de clientes: compartilhe só com quem precisa.
+- Se o Google estiver fora do ar, o bot não consegue mostrar o cardápio.
+- O Google aceita [60 leituras por minuto](https://developers.google.com/workspace/sheets/api/limits) e cada mensagem que consulta o catálogo usa 2: dá para umas 30 dessas mensagens por minuto. Com mais movimento que isso, use o banco.
 
 ## Economia de mensagens
 
@@ -89,7 +123,9 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 |---|---|
 | `criar-env.ps1` | Cria o `.env`; não mexe se ele já existir |
 | `subir.ps1` / `parar.ps1` | Liga / desliga |
-| `importar-catalogo.ps1 [-Pasta ...]` | Troca catálogo, respostas e agenda do banco pelos CSVs da pasta |
+| `importar-catalogo.ps1 [-Pasta ... ou -Excel ...]` | Troca catálogo, respostas e agenda do banco pelos CSVs da pasta ou pelas abas do Excel |
+| `conectar-planilha.ps1 -Chave ... -Planilha ...` | Confere e liga o bot a uma planilha do Google |
+| `trocar-fonte.ps1 postgres` ou `sheets` | Escolhe de onde vem o catálogo |
 | `n8n-import.ps1` | Leva `n8n/workflows/*.json` para o n8n e publica (**substitui** os de mesmo id) |
 | `n8n-export.ps1` | Salva os workflows do n8n em `n8n/workflows/` |
 
