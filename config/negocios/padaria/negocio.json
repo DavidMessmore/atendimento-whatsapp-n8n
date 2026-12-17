@@ -3,6 +3,7 @@
   "ramo": "padaria",
   "emoji": "🥖",
   "responsaveis": ["5500000000000"],
+  "avisos": { "emails": ["equipe@exemplo.com.br"] },
   "modos": ["pedido"],
   "horario_funcionamento": {
     "domingo": [{ "abre": "07:00", "fecha": "12:00" }],

@@ -37,9 +37,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT (\n  SELECT row_to_json(s) FROM sessoes s WHERE telefone = $1\n) AS sessao;",
+        "query": "SELECT\n  (SELECT row_to_json(s) FROM sessoes s WHERE telefone = $1) AS sessao,\n  -- Uma pessoa está atendendo? Vale por HORAS_ATENDENTE, depois o bot volta sozinho\n  EXISTS (\n    SELECT 1 FROM atendimento_humano\n    WHERE telefone = $1 AND ativo AND desde > now() - make_interval(hours => $2::int)\n  ) AS humano;",
         "options": {
-          "queryReplacement": "={{ [$json.telefone] }}"
+          "queryReplacement": "={{ [$json.telefone, Number($env.HORAS_ATENDENTE) || 12] }}"
         }
       },
       "credentials": {
@@ -70,7 +70,7 @@
           "value": {
             "telefone": "={{ $('Quando for chamado').first().json.telefone }}",
             "mensagem": "={{ $('Quando for chamado').first().json.mensagem }}",
-            "sessao": "={{ $json.sessao }}"
+            "sessao": "={{ $json.humano ? { ...($json.sessao ?? {}), humano: true } : $json.sessao }}"
           },
           "matchingColumns": [],
           "schema": [
@@ -147,7 +147,7 @@
       "typeVersion": 1.2,
       "position": [
         880,
-        -120
+        -160
       ],
       "parameters": {
         "workflowId": {
@@ -179,18 +179,77 @@
     },
     {
       "id": "no-6",
+      "name": "Avisar a equipe do pedido",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        -160
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "avisarPedido0001",
+          "cachedResultName": "avisar-pedido"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tipo": "p",
+            "alvo": "={{ String($json.dados[0].id) }}",
+            "nome": ""
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tipo",
+              "displayName": "tipo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "alvo",
+              "displayName": "alvo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "nome",
+              "displayName": "nome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      }
+    },
+    {
+      "id": "no-7",
       "name": "Salvar sessão",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        1100,
+        1320,
         0
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "INSERT INTO sessoes (telefone, estado, carrinho, atualizado_em)\nVALUES ($1, $2, $3::jsonb, now())\nON CONFLICT (telefone) DO UPDATE\nSET estado = excluded.estado,\n    carrinho = excluded.carrinho,\n    atualizado_em = excluded.atualizado_em\nRETURNING estado;",
+        "query": "WITH sessao AS (\n  INSERT INTO sessoes (telefone, estado, carrinho, atualizado_em)\n  VALUES ($1, $2, $3::jsonb, now())\n  ON CONFLICT (telefone) DO UPDATE\n  SET estado = excluded.estado, carrinho = excluded.carrinho, atualizado_em = excluded.atualizado_em\n  RETURNING estado\n), chamou AS (\n  INSERT INTO atendimento_humano (telefone, ativo, desde, motivo)\n  SELECT $1, true, now(), 'pediu atendente' WHERE $4 = 'chamar'\n  ON CONFLICT (telefone) DO UPDATE SET ativo = true, desde = now()\n), liberou AS (\n  UPDATE atendimento_humano SET ativo = false WHERE telefone = $1 AND $4 = 'liberar'\n)\nSELECT estado FROM sessao;",
         "options": {
-          "queryReplacement": "={{ (({ telefone, estado, carrinho }) => [telefone, estado, JSON.stringify(carrinho)])($('Motor do menu').first().json.nova_sessao) }}"
+          "queryReplacement": "={{ (({ telefone, estado, carrinho }, atendente) => [telefone, estado, JSON.stringify(carrinho), atendente ?? ''])($('Motor do menu').first().json.nova_sessao, $('Motor do menu').first().json.atendente) }}"
         }
       },
       "credentials": {
@@ -201,33 +260,125 @@
       }
     },
     {
-      "id": "no-7",
-      "name": "Devolver respostas",
-      "type": "n8n-nodes-base.set",
-      "typeVersion": 3.4,
+      "id": "no-8",
+      "name": "Chamou atendente?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
       "position": [
-        1320,
+        1540,
         0
       ],
       "parameters": {
-        "mode": "raw",
-        "jsonOutput": "={{ { estado: $json.estado, respostas: $('Motor do menu').first().json.respostas, solicitacao_salva: $('Salvar solicitação').isExecuted ? $('Salvar solicitação').first().json.dados[0] : null } }}",
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $('Motor do menu').first().json.atendente ?? '' }}",
+              "rightValue": "chamar",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
         "options": {}
       }
     },
     {
-      "id": "no-8",
-      "name": "Nota 8",
+      "id": "no-9",
+      "name": "Avisar a equipe do atendente",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        -160
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "avisarPedido0001",
+          "cachedResultName": "avisar-pedido"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tipo": "h",
+            "alvo": "={{ $('Quando for chamado').first().json.telefone }}",
+            "nome": "={{ $('Quando for chamado').first().json.mensagem.nome_perfil ?? '' }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "tipo",
+              "displayName": "tipo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "alvo",
+              "displayName": "alvo",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "nome",
+              "displayName": "nome",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      }
+    },
+    {
+      "id": "no-10",
+      "name": "Devolver respostas",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ { estado: $('Salvar sessão').first().json.estado, respostas: $('Motor do menu').first().json.respostas, solicitacao_salva: $('Salvar solicitação').isExecuted ? $('Salvar solicitação').first().json.dados[0] : null } }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "no-11",
+      "name": "Nota 11",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
         -20,
-        -300
+        -380
       ],
       "parameters": {
-        "content": "## atender-mensagem\nO caminho comum de **toda** mensagem, venha do simulador ou (na Fase 4) do WhatsApp: pega a sessão do cliente, chama o motor, grava o pedido (se o cliente confirmou) e guarda a sessão nova.\n\nO pedido é gravado **antes** da sessão: se der erro, o cliente não perde o carrinho.",
-        "width": 620,
-        "height": 200
+        "content": "## atender-mensagem\nO caminho comum de **toda** mensagem, do simulador ou do WhatsApp: pega a sessão, chama o motor, grava o pedido (se o cliente confirmou), avisa a equipe e guarda a sessão nova.\n\n- O pedido é gravado **antes** da sessão: se der erro, o cliente não perde o carrinho.\n- Os avisos à equipe saem **sem esperar**: e-mail lento não atrasa a resposta ao cliente.\n- Com uma pessoa atendendo, o motor fica em silêncio (o cliente volta escrevendo *menu*).",
+        "width": 660,
+        "height": 280
       }
     }
   ],
@@ -287,6 +438,17 @@
       "main": [
         [
           {
+            "node": "Avisar a equipe do pedido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avisar a equipe do pedido": {
+      "main": [
+        [
+          {
             "node": "Salvar sessão",
             "type": "main",
             "index": 0
@@ -298,6 +460,35 @@
       "main": [
         [
           {
+            "node": "Chamou atendente?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chamou atendente?": {
+      "main": [
+        [
+          {
+            "node": "Avisar a equipe do atendente",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Devolver respostas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avisar a equipe do atendente": {
+      "main": [
+        [
+          {
             "node": "Devolver respostas",
             "type": "main",
             "index": 0
@@ -306,7 +497,6 @@
       ]
     }
   },
-  "nodeGroups": [],
   "settings": {
     "executionOrder": "v1"
   }

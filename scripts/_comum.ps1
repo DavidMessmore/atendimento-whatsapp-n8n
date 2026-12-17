@@ -11,8 +11,21 @@ function Invoke-Compose {
     if (-not (Test-Path -LiteralPath $ArquivoEnv)) {
         throw 'Arquivo .env não encontrado. Rode antes: scripts\criar-env.ps1'
     }
+    # .env de antes da Fase 5 não tem o segredo dos links: cria agora
+    if (-not (Get-ValorEnv 'AVISOS_SEGREDO') -or (Get-ValorEnv 'AVISOS_SEGREDO') -eq 'gere-uma-chave-longa') {
+        Set-ValorEnv 'AVISOS_SEGREDO' (New-Segredo)
+    }
     & docker compose --env-file $ArquivoEnv -f $ArquivoCompose @args
     if ($LASTEXITCODE -ne 0) { throw "O comando do Docker falhou: $($args -join ' ')" }
+}
+
+# Texto aleatório e longo, para senhas e chaves.
+function New-Segredo {
+    $bytes = New-Object byte[] 32
+    $gerador = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $gerador.GetBytes($bytes)
+    $gerador.Dispose()
+    return -join ($bytes | ForEach-Object { $_.ToString('x2') })
 }
 
 # Lê um valor do .env (ex.: Get-ValorEnv 'BUSINESS_PROFILE').

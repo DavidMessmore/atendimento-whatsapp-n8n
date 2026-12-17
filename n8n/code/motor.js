@@ -144,6 +144,10 @@ function lerTexto(estado, escrito, carrinho) {
 function decidir({ mensagem, sessao, agora }) {
   const carrinho = carrinhoDaSessao(sessao, agora);
   let decisao;
+  // Uma pessoa está atendendo: o bot fica quieto, a não ser que o cliente
+  // peça o menu de volta
+  const pediuMenu = ['menu', 'cancelar'].includes(normalizar(mensagem.texto)) || /^(menu|cats|cat|duvidas)(:|$)/.test(mensagem.id_do_botao ?? '');
+  if (sessao?.humano && !pediuMenu) return { acao: 'silencio', consulta: 'nenhuma', ids: [] };
   if (mensagem.id_do_botao) {
     decisao = lerId(mensagem.id_do_botao);
   } else {
@@ -453,7 +457,14 @@ const TELAS = {
   },
 
   // Na Fase 5 esta opção passa a chamar uma pessoa de verdade.
-  atendente: () => tela('menu', botoes('O atendimento por uma pessoa ainda não está ligado nesta versão de teste.', [['menu', 'Menu principal']])),
+  // O bot avisa a equipe e fica quieto com este cliente até alguém devolver,
+  // o prazo de HORAS_ATENDENTE passar ou o cliente escrever "menu".
+  atendente: () => ({
+    ...tela('atendente', texto('Pronto! Chamei uma pessoa da equipe 🙋 Ela continua a conversa por aqui assim que puder.\n\nSe quiser voltar ao atendimento automático, escreva *menu*.')),
+    atendente: 'chamar',
+  }),
+
+  silencio: () => ({ estado: 'atendente', resposta: null }),
 
   // ----- Carrinho -----
 
@@ -645,6 +656,7 @@ const TELAS = {
       endereco: ondeEntregar(carrinho),
       data_hora_desejada: `${quando}:00${fuso}`,
       origem: 'basico',
+      canal: ctx.canal,
       observacoes: taxa > 0 ? `Taxa de entrega: ${dinheiro(taxa)}` : null,
     };
     ctx.carrinho = {};
@@ -656,10 +668,14 @@ const TELAS = {
 };
 
 function montar({ telefone, mensagem, sessao, agora }, { decisao, dados, negocio }) {
-  const ctx = { ...decisao, telefone, nome_perfil: mensagem.nome_perfil, agora, negocio, dados, carrinho: carrinhoDaSessao(sessao, agora) };
-  const { estado, resposta, solicitacao = null } = TELAS[decisao.acao](ctx);
-  // "respostas" é uma lista por contrato, mas sai sempre com uma só (economia)
-  return { respostas: [resposta], solicitacao, nova_sessao: { telefone, estado, carrinho: ctx.carrinho } };
+  const canal = mensagem.canal ?? 'whatsapp';
+  const ctx = { ...decisao, telefone, canal, nome_perfil: mensagem.nome_perfil, agora, negocio, dados, carrinho: carrinhoDaSessao(sessao, agora) };
+  const { estado, resposta, solicitacao = null, atendente: chamou } = TELAS[decisao.acao](ctx);
+  // Quem estava com uma pessoa e voltou a mexer no menu sai do modo humano
+  const atendente = chamou ?? (sessao?.humano && decisao.acao !== 'silencio' ? 'liberar' : null);
+  // "respostas" é uma lista por contrato, mas sai sempre com uma só (economia),
+  // ou nenhuma quando uma pessoa está atendendo
+  return { respostas: resposta ? [resposta] : [], solicitacao, atendente, nova_sessao: { telefone, estado, carrinho: ctx.carrinho } };
 }
 
 module.exports = { decidir, montar, LIMITE }; // @so-testes

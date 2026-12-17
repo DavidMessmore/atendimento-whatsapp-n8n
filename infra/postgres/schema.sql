@@ -51,6 +51,10 @@ CREATE TABLE IF NOT EXISTS solicitacoes (
   origem               text NOT NULL DEFAULT 'basico' CHECK (origem IN ('basico', 'ia')),
   observacoes          text
 );
+-- Fase 5: de onde veio o pedido e o que a equipe decidiu
+ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS canal text NOT NULL DEFAULT 'whatsapp';
+ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS decidida_em timestamptz;
+ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS mensagem_da_equipe text;
 CREATE INDEX IF NOT EXISTS solicitacoes_telefone_idx ON solicitacoes (telefone);
 CREATE INDEX IF NOT EXISTS solicitacoes_status_idx   ON solicitacoes (status, data_hora_desejada);
 
@@ -74,6 +78,16 @@ CREATE TABLE IF NOT EXISTS atendimento_humano (
   desde     timestamptz NOT NULL DEFAULT now(),
   motivo    text
 );
+
+-- Respostas para quem está no simulador e chegaram depois (ex.: a equipe
+-- aceitou o pedido). A tela do simulador busca e apaga.
+CREATE TABLE IF NOT EXISTS caixa_simulador (
+  id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  telefone  text NOT NULL,
+  resposta  jsonb NOT NULL,
+  criada_em timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS caixa_simulador_telefone_idx ON caixa_simulador (telefone);
 
 CREATE TABLE IF NOT EXISTS uso (
   dia        date NOT NULL,

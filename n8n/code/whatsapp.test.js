@@ -32,7 +32,7 @@ test('lê texto, botão, lista e o que ainda não entendemos', () => {
     msg({ type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'cat:1:Pães', title: 'Pães' } } }),
     msg({ type: 'audio', text: undefined }),
   ]);
-  assert.deepEqual(lidas[0], { mensagem_id: 'wamid.1', telefone: '5500900000001', mensagem: { texto: 'oi', nome_perfil: 'Ana' } });
+  assert.deepEqual(lidas[0], { mensagem_id: 'wamid.1', telefone: '5500900000001', mensagem: { texto: 'oi', nome_perfil: 'Ana', canal: 'whatsapp' } });
   assert.equal(lidas[1].mensagem.id_do_botao, 'finalizar');
   assert.equal(lidas[2].mensagem.id_do_botao, 'cat:1:Pães');
   assert.equal(lidas[3].mensagem.nao_suportada, true);
@@ -57,7 +57,6 @@ test('triagem: repetida, atendente, limite do dia e áudio', () => {
   const decidir = (extra, mensagem = { texto: 'oi' }) => triagem({ mensagem }, { ...registro, ...extra }, 60);
   assert.equal(decidir({}).acao, 'atender');
   assert.equal(decidir({ nova: false }).acao, 'ignorar');
-  assert.equal(decidir({ humano: true }).acao, 'ignorar');
   assert.match(decidir({ enviadas: 60 }).resposta.texto, /limite/);
   assert.equal(decidir({ enviadas: 61 }).acao, 'ignorar');
   assert.match(decidir({}, { nao_suportada: true }).resposta.texto, /áudios/);

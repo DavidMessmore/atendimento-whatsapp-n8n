@@ -33,7 +33,7 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH nova AS (\n  INSERT INTO solicitacoes\n    (tipo, telefone, nome, itens_json, total, entrega_tipo, endereco, data_hora_desejada, origem, observacoes)\n  SELECT tipo, telefone, nome, itens_json, total, entrega_tipo, endereco, data_hora_desejada, origem, observacoes\n  FROM jsonb_to_record($1::jsonb) AS s(\n    tipo text, telefone text, nome text, itens_json jsonb, total numeric, entrega_tipo text,\n    endereco text, data_hora_desejada timestamptz, origem text, observacoes text)\n  RETURNING id, status\n)\nSELECT json_agg(nova) AS dados FROM nova;",
+        "query": "WITH nova AS (\n  INSERT INTO solicitacoes\n    (tipo, telefone, nome, itens_json, total, entrega_tipo, endereco, data_hora_desejada, origem, observacoes, canal)\n  SELECT tipo, telefone, nome, itens_json, total, entrega_tipo, endereco, data_hora_desejada, origem, observacoes, coalesce(canal, 'whatsapp')\n  FROM jsonb_to_record($1::jsonb) AS s(\n    tipo text, telefone text, nome text, itens_json jsonb, total numeric, entrega_tipo text,\n    endereco text, data_hora_desejada timestamptz, origem text, observacoes text, canal text)\n  RETURNING id, status\n)\nSELECT json_agg(nova) AS dados FROM nova;",
         "options": {
           "queryReplacement": "={{ [JSON.stringify($json.solicitacao)] }}"
         }
@@ -228,7 +228,6 @@
       ]
     }
   },
-  "nodeGroups": [],
   "settings": {
     "executionOrder": "v1"
   }

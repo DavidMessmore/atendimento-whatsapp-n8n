@@ -24,6 +24,8 @@ Abra <http://localhost:5680>. Na primeira vez o n8n pede para criar uma conta de
 
 Abra <http://localhost:5680/webhook/simulador> no Chrome ou no Edge: é uma tela de chat que faz o papel do WhatsApp. Ela conta as mensagens do bot e, ao confirmar um pedido, mostra o número da solicitação gravada.
 
+**O lado da equipe:** abra <http://localhost:5680/webhook/painel>. Ele lista os pedidos esperando resposta e os clientes que pediram uma pessoa. Clique num pedido, toque em **Aceitar** ou **Recusar**, e a resposta aparece na tela do simulador em alguns segundos.
+
 Para ver os pedidos no banco:
 
 ```powershell
@@ -40,15 +42,19 @@ Para desligar, sem perder dados: `.\scripts\parar.ps1`
 simulador ──► atender-mensagem ──► motor-menu ──► dados.* ──► Postgres OU planilha
              (sessão do cliente)  (o que responder)  (catálogo, dúvidas)
                     │
-                    └──► dados.salvar_solicitacao ──► Postgres (só ao confirmar) + cópia na planilha
+                    ├──► dados.salvar_solicitacao ──► Postgres (só ao confirmar) + cópia na planilha
+                    └──► avisar-pedido ──► avisar-equipe ──► e-mail OU webhook (Slack...)
+                                                 │
+equipe clica no link ──► responsavel ──► enviar-ao-cliente ──► WhatsApp OU tela do simulador
 ```
 
 - **`atender-mensagem`** é o caminho comum do simulador e do WhatsApp.
 - **`whatsapp-entrada`** recebe os avisos da Meta e confere a assinatura. **`whatsapp-responder`** cuida de cada mensagem: ignora repetidas, respeita o limite do dia e envia a resposta.
 - **`motor-menu`** decide o que o cliente quer, busca só os dados necessários e monta a resposta.
 - **`dados.*`** são os únicos que sabem de onde vem o catálogo (`DATA_SOURCE`).
+- **`responsavel`** é a página de Aceitar/Recusar e o painel. **`resumo-diario`** manda o resumo do dia com o custo do WhatsApp.
 
-A lógica fica em `n8n/code/`: `motor.js` tem as telas, `leitura.js` entende o que o cliente escreve (regras fixas, sem IA) e `calculos.js` faz as contas, `planilha.js` lê a planilha e `whatsapp.js` traduz de e para o formato da Meta. O `n8n-import.ps1` copia tudo para dentro dos nós. **Edite o arquivo, não o nó.**
+A lógica fica em `n8n/code/`: `motor.js` tem as telas, `leitura.js` entende o que o cliente escreve (regras fixas, sem IA) e `calculos.js` faz as contas, `planilha.js` lê a planilha, `whatsapp.js` traduz de e para o formato da Meta e `avisos.js` monta os avisos, as páginas da equipe e o resumo. O `n8n-import.ps1` copia tudo para dentro dos nós. **Edite o arquivo, não o nó.**
 
 ## Usar uma planilha do Google no lugar do banco
 
@@ -122,9 +128,35 @@ Ele pergunta os 4 dados, confere tudo com a Meta, abre o túnel e registra o end
 
 **Segurança**
 
-- O túnel passa por um "porteiro" que só libera `/webhook/whatsapp`. O editor do n8n e o simulador nunca aparecem na internet.
+- O túnel passa por um "porteiro" que só libera `/webhook/whatsapp` e a página de Aceitar/Recusar (que só abre com link assinado). O editor do n8n, o painel e o simulador nunca aparecem na internet.
+- **Testado com uma Meta simulada**, não com a Meta de verdade: o projeto é a fechadura, e cada cliente traz a chave (a conta comercial dele).
 - Mensagem sem a assinatura da Meta é recusada.
 - Cada cliente recebe no máximo `MAX_MSGS_POR_NUMERO_DIA` respostas por dia (padrão 60).
+
+## Avisos para a equipe
+
+O bot só **anota o pedido**. Uma pessoa confere se tem tudo e confirma. Para isso, a equipe recebe um aviso a cada pedido novo e a cada cliente que pede uma pessoa, além de um resumo no fim do dia.
+
+**Por e-mail (padrão)**
+
+1. Em `config/negocios/<nome>/negocio.json`, ponha quem recebe em `"avisos": { "emails": ["..."] }`.
+2. No `.env`, preencha `SMTP_HOST`, `SMTP_PORTA`, `SMTP_USUARIO`, `SMTP_SENHA` e `SMTP_REMETENTE`. No Gmail: `smtp.gmail.com`, porta `587`, e uma **senha de app** (Conta Google › Segurança › Senhas de app), nunca a senha normal.
+3. Rode `.\scripts\n8n-import.ps1`.
+
+Sem SMTP preenchido, nada quebra: os avisos ficam só no painel.
+
+**No Slack (ou Google Chat, Mattermost)**
+
+Crie um *incoming webhook* no Slack do cliente e, no `.env`, ponha `AVISOS_CANAL=webhook` e o endereço em `AVISOS_WEBHOOK_URL`. Depois rode `.\scripts\subir.ps1`.
+
+**O link de Aceitar/Recusar**
+
+- Vem assinado (`AVISOS_SEGREDO`, criado sozinho) e vale 7 dias. Mexeu no link, ele para de funcionar.
+- Abrir o link não decide nada. Só o botão decide, e só uma vez.
+- Para abrir o link fora deste computador (no celular, por exemplo), o n8n precisa estar na internet: com o túnel aberto (`abrir-whatsapp.ps1`), ponha o endereço dele em `N8N_PUBLIC_URL`. O porteiro só deixa passar `/webhook/whatsapp` e `/webhook/responsavel`.
+- Se o WhatsApp não conseguir avisar o cliente (passou de 24 h desde a última mensagem dele), a página mostra o telefone para a equipe falar direto.
+
+**Resumo do dia e custo:** sai às `RESUMO_HORA` horas (padrão 20). Traz os pedidos, os pendentes, as mensagens do WhatsApp no mês e o **custo estimado** (`META_FRANQUIA_GRATIS`, `META_PRECO_MSG_SERVICO`), com alerta em 80% da franquia e acima de `META_ORCAMENTO_MENSAL`. Para receber agora: <http://localhost:5680/webhook/resumo-agora>.
 
 ## Economia de mensagens
 
@@ -182,6 +214,7 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 - No `negocio.json`, `menu_principal` aceita as ações `ver_cardapio`, `cardapio_completo` (só aparece com `cardapio_url` preenchido), `fazer_pedido`, `duvidas` e `atendente`. O título é livre, com até 24 letras.
 - Na `agenda`, `dia_semana` vai de 0 (domingo) a 6 (sábado).
 - No `negocio.json`, `responsaveis` leva DDI + DDD + número, só dígitos. Dia fechado é uma lista vazia: `[]`.
+- `avisos.emails` é a lista de e-mails da equipe que recebe os avisos.
 - Perfis e dados de clientes reais são ignorados pelo Git de propósito.
 
 ## Se der problema

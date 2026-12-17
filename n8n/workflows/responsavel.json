@@ -1,0 +1,1149 @@
+{
+  "id": "responsavel00001",
+  "name": "responsavel",
+  "nodes": [
+    {
+      "id": "no-1",
+      "name": "GET responsavel",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "responsavel",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "responsavel"
+    },
+    {
+      "id": "no-2",
+      "name": "POST responsavel",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "responsavel",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "responsavel"
+    },
+    {
+      "id": "no-3",
+      "name": "O que conferir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\n// O link (GET) traz os campos no endereço; o formulário (POST), no corpo\nconst campos = Object.keys($json.body ?? {}).length > 0 ? $json.body : $json.query;\nconst { t, s, v } = campos;\nreturn [{ json: { campos, metodo: campos === $json.body ? 'POST' : 'GET', oque: oQueAssinar(t, s, v) } }];\n"
+      }
+    },
+    {
+      "id": "no-4",
+      "name": "Assinar",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.oque }}",
+        "dataPropertyName": "calculada",
+        "secret": "={{ $env.AVISOS_SEGREDO || $execution.id + Math.random() }}",
+        "encoding": "hex"
+      }
+    },
+    {
+      "id": "no-5",
+      "name": "Conferir",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nconst { campos, metodo, calculada } = $json;\nconst valido = linkValido(campos, calculada, $now.toISO());\nconst decisao = ['aceitar', 'recusar', 'devolver'].includes(campos.decisao) ? campos.decisao : '';\nreturn [{ json: { rota: valido ? `${metodo}:${campos.t}` : 'invalido', campos, decisao } }];\n"
+      }
+    },
+    {
+      "id": "no-6",
+      "name": "Para onde?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.rota }}",
+                    "rightValue": "GET:p",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "GET:p"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.rota }}",
+                    "rightValue": "POST:p",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "POST:p"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.rota }}",
+                    "rightValue": "GET:h",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "GET:h"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "leftValue": "={{ $json.rota }}",
+                    "rightValue": "POST:h",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "POST:h"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "invalido"
+        }
+      }
+    },
+    {
+      "id": "no-7",
+      "name": "Ler pedido",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1140,
+        -260
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT row_to_json(s) AS s FROM solicitacoes s WHERE id::text = $1;",
+        "options": {
+          "queryReplacement": "={{ [$json.campos.s] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-8",
+      "name": "Página do pedido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        -260
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nconst { campos } = $('Conferir').first().json;\nconst { t, s, v, a } = campos;\nconst pedido = $json.s;\nreturn [{ json: { html: pedido ? paginaDoPedido(pedido, { t, s, v, a }) : PAGINA_INVALIDA } }];\n"
+      }
+    },
+    {
+      "id": "no-9",
+      "name": "Mostrar pedido",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1580,
+        -260
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "no-10",
+      "name": "Gravar decisão",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1140,
+        -60
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Só muda se ainda estiver esperando: clicar duas vezes não decide duas vezes\nWITH decidida AS (\n  UPDATE solicitacoes\n  SET status = CASE WHEN $2 = 'aceitar' THEN 'confirmada' ELSE 'recusada' END,\n      decidida_em = now(),\n      mensagem_da_equipe = nullif(left($3, 300), '')\n  WHERE id::text = $1 AND status = 'aguardando_confirmacao' AND $2 IN ('aceitar', 'recusar')\n  RETURNING *\n)\nSELECT (SELECT row_to_json(d) FROM decidida d) AS decidida,\n       (SELECT row_to_json(s) FROM solicitacoes s WHERE id::text = $1) AS atual;",
+        "options": {
+          "queryReplacement": "={{ [$json.campos.s, $json.decisao, $json.campos.recado ?? ''] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-11",
+      "name": "Decidiu agora?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1360,
+        -60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.decidida !== null }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-12",
+      "name": "Resposta ao cliente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        -140
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nconst { decidida } = $json;\nconst { decisao, campos } = $('Conferir').first().json;\nreturn [{ json: { telefone: decidida.telefone, canal: decidida.canal, resposta: respostaAoCliente(decidida, decisao, campos.recado) } }];\n"
+      }
+    },
+    {
+      "id": "no-13",
+      "name": "Avisar o cliente",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1800,
+        -140
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "enviarCliente001",
+          "cachedResultName": "enviar-ao-cliente"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "telefone": "={{ $json.telefone }}",
+            "canal": "={{ $json.canal }}",
+            "resposta": "={{ $json.resposta }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "telefone",
+              "displayName": "telefone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "canal",
+              "displayName": "canal",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "resposta",
+              "displayName": "resposta",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "object"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "no-14",
+      "name": "Usa planilha?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2020,
+        -140
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $env.DATA_SOURCE }}",
+              "rightValue": "sheets",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-15",
+      "name": "Atualizar na planilha",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2240,
+        -220
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $env.GOOGLE_SHEET_ID }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "solicitacoes"
+        },
+        "operation": "update",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ String($('Gravar decisão').first().json.decidida.id) }}",
+            "status": "={{ $('Gravar decisão').first().json.decidida.status }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "googleSheets0001",
+          "name": "Google Sheets (conta de serviço)"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "no-16",
+      "name": "Página de feito",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2460,
+        -60
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nconst { decidida } = $('Gravar decisão').first().json;\nconst avisado = $('Avisar o cliente').first().json.enviado === true;\nconst feito = decidida.status === 'confirmada' ? `Pedido nº ${decidida.id} aceito.` : `Pedido nº ${decidida.id} recusado.`;\nreturn [{ json: { html: paginaDeResultado({ titulo: feito, feito, clienteAvisado: avisado, telefone: decidida.telefone }) } }];\n"
+      }
+    },
+    {
+      "id": "no-17",
+      "name": "Já estava decidido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1580,
+        40
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nreturn [{ json: { html: $json.atual ? paginaDoPedido($json.atual, {}) : PAGINA_INVALIDA } }];\n"
+      }
+    },
+    {
+      "id": "no-18",
+      "name": "Mostrar resultado",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        2680,
+        -60
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "no-19",
+      "name": "Ler atendimento",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1140,
+        160
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT $1::text AS telefone, coalesce((SELECT ativo FROM atendimento_humano WHERE telefone = $1), false) AS ativo;",
+        "options": {
+          "queryReplacement": "={{ [$json.campos.s] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-20",
+      "name": "Página do atendente",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        160
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nconst { t, s, v, a } = $('Conferir').first().json.campos;\nreturn [{ json: { html: paginaDoAtendente($json, { t, s, v, a }) } }];\n"
+      }
+    },
+    {
+      "id": "no-21",
+      "name": "Devolver ao bot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1140,
+        340
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE atendimento_humano SET ativo = false WHERE telefone = $1 AND $2 = 'devolver';",
+        "options": {
+          "queryReplacement": "={{ [$json.campos.s, $json.decisao] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-22",
+      "name": "Página devolvido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nconst { s } = $('Conferir').first().json.campos;\nreturn [{ json: { html: paginaDeResultado({ titulo: 'Bot de volta', feito: `O bot voltou a atender ${s}.`, clienteAvisado: true }) } }];\n"
+      }
+    },
+    {
+      "id": "no-23",
+      "name": "Mostrar atendimento",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1580,
+        250
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "no-24",
+      "name": "Link inválido",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1140,
+        520
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": 403,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "no-25",
+      "name": "Página inválida",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        520
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nreturn [{ json: { html: PAGINA_INVALIDA } }];\n"
+      }
+    },
+    {
+      "id": "no-26",
+      "name": "GET painel",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        760
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "painel",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "painel"
+    },
+    {
+      "id": "no-27",
+      "name": "Pendências",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        220,
+        760
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT 'p' AS tipo, id::text AS alvo, id, nome, total, data_hora_desejada, NULL::timestamptz AS desde, NULL AS telefone\nFROM solicitacoes WHERE status = 'aguardando_confirmacao'\nUNION ALL\nSELECT 'h', telefone, NULL, NULL, NULL, NULL, desde, telefone\nFROM atendimento_humano\nWHERE ativo AND desde > now() - make_interval(hours => $1::int)\nUNION ALL\nSELECT 'x', 'x', NULL, NULL, NULL, NULL, NULL, NULL; -- mantém o fluxo andando mesmo sem pendências",
+        "options": {
+          "queryReplacement": "={{ [Number($env.HORAS_ATENDENTE) || 12] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-28",
+      "name": "Preparar links",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        760
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nconst validade = validadeDoLink($now.toISO());\nreturn $input.all().map(({ json }) => ({ json: { ...json, validade, oque: oQueAssinar(json.tipo, json.alvo, validade) } }));\n"
+      }
+    },
+    {
+      "id": "no-29",
+      "name": "Assinar links",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        660,
+        760
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.oque }}",
+        "dataPropertyName": "calculada",
+        "secret": "={{ $env.AVISOS_SEGREDO || $execution.id + Math.random() }}",
+        "encoding": "hex"
+      }
+    },
+    {
+      "id": "no-30",
+      "name": "Montar painel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        760
+      ],
+      "parameters": {
+        "jsCode": "// @arquivo avisos.js (edite em n8n/code/, não aqui)\n// Tudo que a equipe do negócio recebe e vê: o aviso de pedido novo, a página\n// de Aceitar/Recusar, o painel e o resumo do dia. Também o que o cliente\n// recebe quando a equipe decide.\n//\n// O canal (e-mail, Slack...) não importa aqui: cada aviso sai com assunto,\n// texto simples e HTML, e quem envia escolhe o que usar.\n\nconst DIAS_DO_LINK = 7; // depois disso, o link de decisão não vale mais\n\n// Tudo que veio do cliente passa por aqui antes de entrar num HTML.\n// Sem isso, um \"nome\" com código poderia mexer no e-mail ou na página.\nfunction escapar(valor) {\n  return String(valor ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n}\n\nconst reais = (valor) => `R$ ${Number(valor ?? 0).toFixed(2).replace('.', ',')}`;\n\n// \"2026-12-17T17:30:00-03:00\" -> \"17/12 às 17:30\", no fuso do negócio\nfunction quando(momento) {\n  if (!momento) return '';\n  const texto = String(momento);\n  const local = /T\\d\\d:\\d\\d/.test(texto) ? texto : new Date(texto).toISOString();\n  return local.replace(/^\\d{4}-(\\d\\d)-(\\d\\d)[T ](\\d\\d:\\d\\d).*$/, '$2/$1 às $3');\n}\n\n// ---------- Link assinado ----------\n// O link leva o que ele autoriza e até quando. A assinatura (HMAC, feita\n// pelo n8n com AVISOS_SEGREDO) impede que alguém invente um link.\n\nfunction oQueAssinar(tipo, alvo, validade) {\n  return `${tipo}|${alvo}|${validade}`;\n}\n\nfunction validadeDoLink(agora) {\n  return Math.floor(new Date(agora).getTime() / 1000) + DIAS_DO_LINK * 86400;\n}\n\nfunction montarLink(base, { tipo, alvo, validade, assinatura }) {\n  // (o Code do n8n não tem URLSearchParams)\n  const campos = Object.entries({ t: tipo, s: alvo, v: validade, a: assinatura }).map(([k, x]) => `${k}=${encodeURIComponent(String(x))}`);\n  return `${String(base).replace(/\\/+$/, '')}/webhook/responsavel?${campos.join('&')}`;\n}\n\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\nfunction linkValido({ t, s, v, a }, calculada, agora) {\n  if (!['p', 'h'].includes(t) || !s || !/^\\d+$/.test(String(v ?? '')) || !a || !calculada) return false;\n  if (Number(v) < new Date(agora).getTime() / 1000) return false;\n  return iguais(String(a), String(calculada));\n}\n\n// ---------- Aviso de pedido novo ----------\n\nfunction linhasDoPedido(s) {\n  return [\n    ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),\n    `Total: ${reais(s.total)}`,\n    s.entrega_tipo === 'entrega' ? `Entregar em: ${s.endereco ?? ''}` : 'Retirar na loja',\n    `Para: ${quando(s.data_hora_desejada)}`,\n  ];\n}\n\nfunction avisoDePedido(s, { negocio, link }) {\n  const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;\n  const linhas = linhasDoPedido(s);\n  return {\n    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,\n    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\\n'),\n    html: pagina(`Pedido nº ${s.id}`, `\n      <p>Cliente: <b>${escapar(cliente)}</b></p>\n      <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>\n      <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Aceitar ou recusar</a></p>`),\n  };\n}\n\nfunction avisoDeAtendente({ telefone, nome }, { negocio, link }) {\n  const cliente = `${nome || 'Cliente'} (${telefone})`;\n  return {\n    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,\n    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\\n'),\n    html: pagina('Cliente quer falar com uma pessoa', `\n      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>\n      <p><a class=\"botao\" href=\"${escapar(link)}\">Devolver ao bot</a></p>`),\n  };\n}\n\n// ---------- Páginas da equipe ----------\n\nfunction pagina(titulo, corpo) {\n  return `<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>${escapar(titulo)}</title>\n<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}\n.botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}\nbutton.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>\n</head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;\n}\n\nconst STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };\n\nfunction paginaDoPedido(s, campos) {\n  const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');\n  const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;\n  if (s.status !== 'aguardando_confirmacao') {\n    return pagina(`Pedido nº ${s.id}`, `${topo}<p class=\"caixa\">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);\n  }\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina(`Pedido nº ${s.id}`, `${topo}\n    <form method=\"post\" class=\"caixa\">${ocultos}\n      <label>Recado para o cliente (opcional)<br><textarea name=\"recado\" maxlength=\"300\" placeholder=\"Ex.: acabou a baguete, mandamos pão francês no lugar\"></textarea></label>\n      <p><button name=\"decisao\" value=\"aceitar\">Aceitar</button> <button name=\"decisao\" value=\"recusar\" class=\"recusar\">Recusar</button></p>\n    </form>`);\n}\n\nfunction paginaDoAtendente({ telefone, ativo }, campos) {\n  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type=\"hidden\" name=\"${nome}\" value=\"${escapar(valor)}\">`).join('');\n  return pagina('Atendimento humano', ativo\n    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method=\"post\">${ocultos}<button name=\"decisao\" value=\"devolver\">Devolver ao bot</button></form>`\n    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);\n}\n\nfunction paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {\n  return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado\n    ? '<p>O cliente já recebeu a resposta.</p>'\n    : `<p class=\"aviso\">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);\n}\n\nconst PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');\n\nfunction painel(itens) {\n  const pedidos = itens.filter((i) => i.tipo === 'p');\n  const humanos = itens.filter((i) => i.tipo === 'h');\n  const linha = (texto, link) => `<li><a href=\"${escapar(link)}\">${escapar(texto)}</a></li>`;\n  return pagina('Painel da equipe', `\n    <h2>Pedidos esperando resposta (${pedidos.length})</h2>\n    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>\n    <h2>Clientes esperando uma pessoa (${humanos.length})</h2>\n    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>\n    <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);\n}\n\n// ---------- Resposta ao cliente ----------\n\nfunction respostaAoCliente(s, decisao, recado) {\n  const extra = String(recado ?? '').trim().slice(0, 300);\n  const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';\n  if (decisao === 'aceitar') {\n    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\\n\\n') };\n  }\n  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\\n\\n') };\n}\n\n// ---------- Resumo do dia e custo ----------\n\nfunction custoDoMes(enviadas, { franquia, preco, orcamento }) {\n  const pagas = Math.max(0, enviadas - franquia);\n  const custo = pagas * preco;\n  const alertas = [];\n  if (enviadas >= franquia * 0.8) alertas.push(`Já foram ${enviadas} de ${franquia} mensagens grátis do mês.`);\n  if (orcamento > 0 && custo > orcamento) alertas.push(`O custo estimado (${reais(custo)}) passou do orçamento de ${reais(orcamento)}.`);\n  return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };\n}\n\nfunction resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {\n  const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;\n  const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');\n  const linhas = [\n    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,\n    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,\n    `Esperando resposta, de qualquer dia: ${pendentes}`,\n    `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,\n  ];\n  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];\n  return {\n    assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,\n    texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\\n'),\n    html: pagina(`Resumo de ${dia}`, `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>${alertas.length\n      ? `<div class=\"caixa aviso\"><b>Atenção</b><ul>${alertas.map((a) => `<li>${escapar(a)}</li>`).join('')}</ul></div>` : ''}<p><small>O custo é uma estimativa. Confira a cobrança real no painel da Meta.</small></p>`),\n  };\n}\n// @fim\n\nconst itens = $input.all().map(({ json }) => json).filter((i) => i.tipo !== 'x')\n  .map((i) => ({ ...i, link: montarLink($env.N8N_WEBHOOK_URL, { tipo: i.tipo, alvo: i.alvo, validade: i.validade, assinatura: i.calculada }) }));\nreturn [{ json: { html: painel(itens) } }];\n"
+      }
+    },
+    {
+      "id": "no-31",
+      "name": "Mostrar painel",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1100,
+        760
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "no-32",
+      "name": "Nota 32",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -20,
+        -560
+      ],
+      "parameters": {
+        "content": "## responsavel\nAs telas da **equipe**:\n- `/webhook/responsavel`: abre pelo link do aviso. Mostra o pedido com **Aceitar / Recusar** e um recado. Só funciona com link assinado e dentro da validade (7 dias). Decidir avisa o cliente pelo canal dele e atualiza a planilha.\n- `/webhook/painel`: tudo que está esperando. **Só neste computador**: o túnel não deixa passar.\n\nAbrir o link não decide nada (alguns e-mails abrem links sozinhos para conferir). Só o botão decide.",
+        "width": 700,
+        "height": 300
+      }
+    }
+  ],
+  "connections": {
+    "GET responsavel": {
+      "main": [
+        [
+          {
+            "node": "O que conferir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST responsavel": {
+      "main": [
+        [
+          {
+            "node": "O que conferir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "O que conferir": {
+      "main": [
+        [
+          {
+            "node": "Assinar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assinar": {
+      "main": [
+        [
+          {
+            "node": "Conferir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Conferir": {
+      "main": [
+        [
+          {
+            "node": "Para onde?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Para onde?": {
+      "main": [
+        [
+          {
+            "node": "Ler pedido",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gravar decisão",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ler atendimento",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Devolver ao bot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Página inválida",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler pedido": {
+      "main": [
+        [
+          {
+            "node": "Página do pedido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Página do pedido": {
+      "main": [
+        [
+          {
+            "node": "Mostrar pedido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gravar decisão": {
+      "main": [
+        [
+          {
+            "node": "Decidiu agora?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decidiu agora?": {
+      "main": [
+        [
+          {
+            "node": "Resposta ao cliente",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Já estava decidido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resposta ao cliente": {
+      "main": [
+        [
+          {
+            "node": "Avisar o cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avisar o cliente": {
+      "main": [
+        [
+          {
+            "node": "Usa planilha?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Usa planilha?": {
+      "main": [
+        [
+          {
+            "node": "Atualizar na planilha",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Página de feito",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atualizar na planilha": {
+      "main": [
+        [
+          {
+            "node": "Página de feito",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Página de feito": {
+      "main": [
+        [
+          {
+            "node": "Mostrar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Já estava decidido": {
+      "main": [
+        [
+          {
+            "node": "Mostrar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler atendimento": {
+      "main": [
+        [
+          {
+            "node": "Página do atendente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Página do atendente": {
+      "main": [
+        [
+          {
+            "node": "Mostrar atendimento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Devolver ao bot": {
+      "main": [
+        [
+          {
+            "node": "Página devolvido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Página devolvido": {
+      "main": [
+        [
+          {
+            "node": "Mostrar atendimento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Página inválida": {
+      "main": [
+        [
+          {
+            "node": "Link inválido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET painel": {
+      "main": [
+        [
+          {
+            "node": "Pendências",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pendências": {
+      "main": [
+        [
+          {
+            "node": "Preparar links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar links": {
+      "main": [
+        [
+          {
+            "node": "Assinar links",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assinar links": {
+      "main": [
+        [
+          {
+            "node": "Montar painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar painel": {
+      "main": [
+        [
+          {
+            "node": "Mostrar painel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

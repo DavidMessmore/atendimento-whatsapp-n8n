@@ -7,14 +7,6 @@ if (Test-Path -LiteralPath $ArquivoEnv) {
     return
 }
 
-function New-Segredo {
-    $bytes = New-Object byte[] 32
-    $gerador = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    $gerador.GetBytes($bytes)
-    $gerador.Dispose()
-    return -join ($bytes | ForEach-Object { $_.ToString('x2') })
-}
-
 $texto = [System.IO.File]::ReadAllText((Join-Path $Raiz '.env.example'))
 $texto = $texto.Replace('troque-esta-senha', (New-Segredo))
 $texto = $texto.Replace('gere-uma-chave-longa', (New-Segredo))

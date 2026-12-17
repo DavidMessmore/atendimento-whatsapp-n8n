@@ -1,0 +1,73 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const a = require('./avisos.js');
+
+const AGORA = '2026-12-17T10:00:00.000-03:00';
+const negocio = { nome: 'Padaria Teste' };
+const pedido = {
+  id: 7, telefone: '5500900000001', nome: 'Ana <script>alert(1)</script>', total: 19, status: 'aguardando_confirmacao',
+  entrega_tipo: 'entrega', endereco: 'Rua "A" 10 - Centro', data_hora_desejada: '2026-12-17T17:30:00-03:00',
+  itens_json: [{ nome: 'Baguete', quantidade: 2, subtotal: 19 }],
+};
+
+test('link: assinado, com validade, e recusado se mexerem nele', () => {
+  const validade = a.validadeDoLink(AGORA);
+  assert.equal(validade - new Date(AGORA).getTime() / 1000, 7 * 86400);
+  const link = a.montarLink('http://localhost:5680/', { tipo: 'p', alvo: '7', validade, assinatura: 'abc' });
+  assert.equal(link, `http://localhost:5680/webhook/responsavel?t=p&s=7&v=${validade}&a=abc`);
+  const campos = Object.fromEntries(new URL(link).searchParams);
+  assert.equal(a.linkValido(campos, 'abc', AGORA), true);
+  assert.equal(a.linkValido({ ...campos, a: 'abd' }, 'abc', AGORA), false, 'assinatura errada');
+  assert.equal(a.linkValido(campos, 'abc', '2026-12-25T10:00:00-03:00'), false, 'vencido');
+  assert.equal(a.linkValido({ ...campos, t: 'x' }, 'abc', AGORA), false);
+  assert.equal(a.linkValido({}, '', AGORA), false);
+  assert.equal(a.oQueAssinar('p', '7', 99), 'p|7|99');
+});
+
+test('nada que veio do cliente vira HTML', () => {
+  const { html, texto, assunto } = a.avisoDePedido(pedido, { negocio, link: 'http://x/?a=1&b="2"' });
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('Ana &lt;script&gt;'));
+  assert.ok(html.includes('href="http://x/?a=1&amp;b=&quot;2&quot;"'));
+  assert.match(texto, /2x Baguete: R\$ 19,00\nTotal: R\$ 19,00\nEntregar em: Rua "A" 10 - Centro\nPara: 17\/12 às 17:30/);
+  assert.match(assunto, /Pedido nº 7: R\$ 19,00/);
+  for (const pagina of [a.paginaDoPedido(pedido, { t: 'p' }), a.paginaDoAtendente({ telefone: '<b>', ativo: true }, {}), a.painel([{ tipo: 'p', ...pedido, link: 'x' }])]) {
+    assert.ok(!pagina.includes("<script>") && !pagina.includes("<b><b>"));
+  }
+});
+
+test('página do pedido: formulário só enquanto espera', () => {
+  assert.match(a.paginaDoPedido(pedido, { t: 'p', s: '7' }), /<form method="post"[\s\S]*name="s" value="7"[\s\S]*value="aceitar"[\s\S]*value="recusar"/);
+  const decidido = a.paginaDoPedido({ ...pedido, status: 'confirmada' }, {});
+  assert.ok(!decidido.includes('<form'));
+  assert.match(decidido, /já foi <b>aceito/);
+});
+
+test('resposta ao cliente', () => {
+  const sim = a.respostaAoCliente(pedido, 'aceitar', '  troquei a baguete  ');
+  assert.match(sim.texto, /^✅ \*Pedido nº 7 confirmado!\*\n\n2x Baguete[\s\S]*💬 Recado da equipe: troquei a baguete\n\nObrigado/);
+  assert.equal(a.respostaAoCliente(pedido, 'recusar', '').texto, '😕 Não vamos conseguir atender o pedido nº 7.\n\nSe quiser, faça um novo pedido escrevendo *menu*.');
+  assert.equal(a.respostaAoCliente(pedido, 'recusar', 'x'.repeat(500)).texto.match(/x+/)[0].length, 300);
+});
+
+test('custo do mês e alertas', () => {
+  const regras = { franquia: 1000, preco: 0.035, orcamento: 5 };
+  assert.deepEqual(a.custoDoMes(500, regras), { enviadas: 500, faltamGratis: 500, custo: 0, alertas: [] });
+  assert.match(a.custoDoMes(800, regras).alertas[0], /800 de 1000/);
+  const caro = a.custoDoMes(1200, regras);
+  assert.equal(caro.custo.toFixed(2), '7.00');
+  assert.match(caro.alertas[1], /passou do orçamento de R\$ 5,00/);
+  assert.equal(a.custoDoMes(1200, { ...regras, orcamento: 0 }).alertas.length, 1, 'sem orçamento, sem alerta de orçamento');
+});
+
+test('resumo do dia', () => {
+  const r = a.resumoDoDia({
+    negocio, dia: '17/12', pendentes: 3, enviadas: 900, painelUrl: 'http://p',
+    custo: a.custoDoMes(900, { franquia: 1000, preco: 0.035, orcamento: 0 }),
+    solicitacoes: [{ status: 'confirmada', total: 10 }, { status: 'confirmada', total: 5.5 }, { status: 'recusada', total: 9 }],
+    avisosDaPlanilha: ['linha 3 ignorada'],
+  });
+  assert.match(r.texto, /Pedidos de hoje: 3 \(aceitos 2, recusados 1, esperando 0\)\nTotal aceito hoje: R\$ 15,50/);
+  assert.match(r.texto, /Atenção:\nJá foram 900 de 1000[\s\S]*Planilha: linha 3 ignorada/);
+  assert.match(r.assunto, /⚠️ atenção/);
+});

@@ -50,15 +50,17 @@ function lerAviso(aviso, { numeroId, agora }) {
       return {
         mensagem_id: m.id,
         telefone: cliente,
-        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name },
+        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },
       };
     })
     .filter(({ telefone }) => telefone));
 }
 
 // Decide antes de chamar o motor. "registro" vem do banco.
-function triagem({ mensagem }, { nova, humano, enviadas }, maximo) {
-  if (!nova || humano || enviadas > maximo) return { acao: 'ignorar' };
+function triagem({ mensagem }, { nova, enviadas }, maximo) {
+  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode
+  // escrever "menu" para voltar ao bot)
+  if (!nova || enviadas > maximo) return { acao: 'ignorar' };
   if (enviadas === maximo) {
     return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };
   }

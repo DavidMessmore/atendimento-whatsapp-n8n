@@ -106,6 +106,24 @@
     });
   }
 
+  // Respostas que chegam depois (ex.: a equipe aceitou o pedido)
+  setInterval(() => {
+    const quem = telefone;
+    fila = fila.then(async () => {
+      try {
+        const r = await fetch(`simular-caixa?telefone=${encodeURIComponent(quem)}`);
+        const { respostas } = await r.json();
+        if (quem !== telefone) return;
+        for (const resposta of respostas) {
+          balao(resposta.texto, '');
+          contar(enviadas + 1);
+          opcoes(resposta.opcoes || resposta.botoes || []);
+        }
+        if (respostas.length) conversa.scrollTop = conversa.scrollHeight;
+      } catch { /* tenta de novo daqui a pouco */ }
+    });
+  }, 4000);
+
   function contar(total) {
     enviadas = total;
     document.getElementById('numero').textContent = `${telefone} · mensagens do bot: ${enviadas}`;

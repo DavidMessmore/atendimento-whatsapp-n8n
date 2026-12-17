@@ -37,7 +37,7 @@ const RESPOSTAS = [{ pergunta_curta: 'Horário', resposta: 'Das 6h às 20h.' }, 
 
 // Um cliente de mentira: guarda a sessão entre as mensagens, como o n8n faz.
 // "perfil" é o nome do WhatsApp, que a Meta manda junto com cada mensagem.
-function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padaria, perfil = 'Maria Teste' } = {}) {
+function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padaria, perfil = 'Maria Teste', canal } = {}) {
   const conversa = { mensagens: 0 };
   roteiroAtual.conversas.push(conversa);
   const cliente = {
@@ -47,7 +47,7 @@ function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padari
     catalogo: [item('PAO', 'Pão de queijo', 4.5), item('SUCO', 'Suco de laranja', 9), item('BOLO', 'Bolo de aniversário', 75, { unidade: 'kg', antecedencia_horas: 48 }), item('FRANCES', 'Pão francês', 0.9)],
     solicitacoes: [],
     enviar(mensagem) {
-      const entrada = { telefone: '5500900000001', mensagem: { nome_perfil: perfil, ...mensagem }, sessao: cliente.sessao, agora: cliente.agora };
+      const entrada = { telefone: '5500900000001', mensagem: { nome_perfil: perfil, canal, ...mensagem }, sessao: cliente.sessao, agora: cliente.agora };
       const decisao = decidir(entrada);
       const dados = {
         buscar_itens: cliente.catalogo.filter((i) => decisao.ids.includes(i.id)),
@@ -56,6 +56,8 @@ function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padari
         respostas_frequentes: RESPOSTAS,
       }[decisao.consulta] ?? [];
       const saida = JSON.parse(JSON.stringify(montar(entrada, { decisao, dados, negocio: cliente.negocio })));
+      cliente.saida = saida;
+      if (saida.respostas.length === 0) return cliente; // silêncio: uma pessoa atende
       conferirLimites(saida.respostas);
       conversa.mensagens += saida.respostas.length;
       cliente.sessao = { ...saida.nova_sessao, atualizado_em: cliente.agora };
@@ -113,7 +115,7 @@ roteiro('pedido completo com entrega', { maximo: 6 }, () => {
       { id: 'SUCO', nome: 'Suco de laranja', unidade: 'un', quantidade: 2, preco: 9, subtotal: 18 },
     ],
     total: 68, entrega_tipo: 'entrega', endereco: 'Rua Exemplo, 10 - Centro',
-    data_hora_desejada: '2026-12-17T17:30:00-03:00', origem: 'basico', observacoes: 'Taxa de entrega: R$ 5,00',
+    data_hora_desejada: '2026-12-17T17:30:00-03:00', origem: 'basico', canal: 'whatsapp', observacoes: 'Taxa de entrega: R$ 5,00',
   }]);
   assert.deepEqual(c.sessao.carrinho, {}, 'dados pessoais saem da sessão');
 });
@@ -336,4 +338,25 @@ roteiro('negócio que só entrega ou só retira não pergunta', () => {
   assert.deepEqual(retirada.opcoes.map((o) => o.titulo), ['Enviar pedido', 'Alterar', 'Cancelar']);
   assert.match(retirada.escrever('entrega, Centro, Rua A 1').texto, /Não fazemos entrega[\s\S]*Retirar na loja/);
   assert.equal(so(['entrega']).sessao.estado, 'dados');
+});
+
+// ---------- Atendente ----------
+
+roteiro('atendente: bot fica quieto, mas o cliente volta escrevendo menu', () => {
+  const c = ateOCarrinho().escrever('atendente');
+  assert.match(c.texto, /Chamei uma pessoa/);
+  assert.equal(c.saida.atendente, 'chamar');
+  assert.deepEqual(c.sessao.carrinho.itens, [{ id: 'PAO', qtd: 10 }], 'o carrinho continua guardado');
+  c.sessao.humano = true; // o n8n marca no banco
+  c.escrever('alô?');
+  assert.deepEqual(c.saida.respostas, []);
+  assert.equal(c.saida.atendente, null);
+  c.escrever('menu');
+  assert.equal(c.saida.atendente, 'liberar');
+  assert.match(c.texto, /Como posso ajudar/);
+});
+
+roteiro('pedido guarda de onde veio', () => {
+  const c = ateOResumo({ canal: 'simulador' });
+  assert.equal(c.clicar('Enviar p/ retirada').solicitacoes[0].canal, 'simulador');
 });
