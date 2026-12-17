@@ -1,9 +1,9 @@
 # Serviços do projeto. Use os scripts (scripts\subir.ps1) em vez de
 # chamar este arquivo direto: eles informam onde está o .env.
 #
-# O túnel (cloudflared) entra na Fase 4 e o HTTPS (caddy) na Fase 8. Os dois
-# só podem abrir /webhook/whatsapp para a internet: nunca o editor do n8n
-# nem o simulador.
+# O túnel só liga com scripts\abrir-whatsapp.ps1. Ele aponta para o "porteiro",
+# que só deixa passar /webhook/whatsapp: o editor do n8n e o simulador nunca
+# ficam na internet. O HTTPS do servidor entra na Fase 8.
 name: atendimento-whatsapp
 
 services:
@@ -58,6 +58,10 @@ services:
       WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       WHATSAPP_VERIFY_TOKEN: ${WHATSAPP_VERIFY_TOKEN:-}
+      WHATSAPP_APP_SECRET: ${WHATSAPP_APP_SECRET:-}
+      WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID:-}
+      WHATSAPP_API_VERSION: ${WHATSAPP_API_VERSION:-v27.0}
+      MAX_MSGS_POR_NUMERO_DIA: ${MAX_MSGS_POR_NUMERO_DIA:-60}
     ports:
       - "127.0.0.1:5680:5678"
     volumes:
@@ -69,6 +73,21 @@ services:
       interval: 10s
       timeout: 5s
       retries: 30
+
+  porteiro:
+    image: caddy:2.11.9-alpine
+    profiles: [tunnel]
+    depends_on: [n8n]
+    volumes:
+      - ./caddy/Caddyfile.tunel:/etc/caddy/Caddyfile:ro
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.1
+    profiles: [tunnel]
+    depends_on: [porteiro]
+    command: tunnel --no-autoupdate --url http://porteiro:8080
+    # Sem "restart": a cada vez o endereço muda e precisa ser avisado à Meta.
+    # Quem faz isso é o scripts\abrir-whatsapp.ps1.
 
 volumes:
   postgres_data:

@@ -73,6 +73,10 @@ N8N_PUBLIC_URL=https://seu-tunel-ou-dominio
 WHATSAPP_ACCESS_TOKEN=
 WHATSAPP_PHONE_NUMBER_ID=
 WHATSAPP_VERIFY_TOKEN=gere-um-texto-aleatorio
+WHATSAPP_BUSINESS_ACCOUNT_ID=
+WHATSAPP_APP_SECRET=          # confere a assinatura de cada aviso da Meta
+WHATSAPP_API_VERSION=v27.0
+MAX_MSGS_POR_NUMERO_DIA=60
 DATA_SOURCE=sheets            # sheets | postgres
 GOOGLE_SHEET_ID=              # se DATA_SOURCE=sheets
 BUSINESS_PROFILE=padaria      # pasta em config/negocios/
@@ -119,7 +123,6 @@ Status: `aguardando_confirmacao → confirmada → concluida`, ou `recusada` / `
 
 **Como ficou na Fase 3:** a solicitação é sempre gravada no **Postgres**, que é o oficial (dele sai o número do pedido). Com `DATA_SOURCE=sheets`, uma **cópia** vai para a aba `solicitacoes`, que tem uma coluna a mais, `itens`, para o dono ler sem JSON. Se a cópia falhar, o pedido não se perde. Linha da planilha com erro é ignorada com aviso.
 
-- **Fase 4:** se o Google estiver fora do ar, o cliente precisa receber um "tente de novo em instantes" em vez de silêncio.
 - **Fase 5:** quando o status mudar, atualizar também a cópia na planilha e avisar o responsável das linhas ignoradas.
 
 ### 5.3 Só no Postgres (sempre)
@@ -159,6 +162,8 @@ Outros:
 ## 7. Workflows do n8n
 
 1. **`whatsapp-entrada`:** webhook da Meta (com verificação), ignora status, deduplica, checa modo humano, chama o **motor do menu** e envia a resposta.
+   - **Como ficou na Fase 4:** são dois. O `whatsapp-entrada` recebe e confere a **assinatura** da Meta (`WHATSAPP_APP_SECRET`); o `whatsapp-responder` cuida de cada mensagem. Cliente com nome de usuário pode vir **sem telefone**: aí o código de usuário da Meta faz o papel do telefone. Se algo falhar, o cliente recebe um "tente de novo".
+   - **Limitação conhecida:** duas mensagens do mesmo cliente com menos de uns 3 segundos entre elas podem ser atendidas ao mesmo tempo, e uma não ver o que a outra mudou no carrinho. Resolver antes da implantação (Fase 8).
 2. **`motor-menu`** (sub-workflow): recebe `{telefone, mensagem, sessao}` e devolve `{respostas[], nova_sessao}`. É uma **máquina de estados** com a lógica em nós *Code* cujo código fica em `n8n/code/` **com testes**. É chamado pelos dois canais abaixo.
 3. **`simulador`:** `POST /webhook/simular` com `{telefone, texto | id_do_botao}` → mesma lógica, devolve JSON. É assim que quase tudo é testado, sem WhatsApp.
 4. **`responsavel`:** trata as respostas do responsável (Aceitar/Recusar, `#bot`).
@@ -202,6 +207,8 @@ Outros:
 - Configs: `META_FRANQUIA_GRATIS=1000`, `META_PRECO_MSG_SERVICO=0.035`, `META_PRECO_TEMPLATE=0.035`, `META_ORCAMENTO_MENSAL` (opcional).
 - O resumo diário mostra as mensagens enviadas no mês, quanto falta da franquia grátis e o custo estimado.
 - Alerta ao responsável ao chegar em 80% da franquia e ao passar do orçamento.
+
+**Reforço do autor (16/12/2026):** o bot só **solicita**. Uma pessoa precisa ser avisada para conferir se o item ainda existe (a planilha pode estar desatualizada) e só então confirmar. Os textos já dizem isso ao cliente.
 
 **A decidir na Fase 5:** com os avisos por e-mail ou Telegram, o responsável não tem os botões *Aceitar · Recusar* do WhatsApp (seção 6, passos 7 e 8). Definir como ele responde em cada canal.
 

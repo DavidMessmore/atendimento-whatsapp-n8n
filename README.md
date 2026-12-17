@@ -2,7 +2,7 @@
 
 Bot de atendimento por menus para pequenos negócios, feito com n8n e Postgres. **Não usa IA.** Para atender outro negócio, trocam-se a configuração e os dados, não os workflows.
 
-> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido) e 3 (Google Sheets)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
+> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido), 3 (Google Sheets) e 4 (WhatsApp)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
 
 ## Como ligar (Windows)
 
@@ -43,11 +43,12 @@ simulador ──► atender-mensagem ──► motor-menu ──► dados.* ─�
                     └──► dados.salvar_solicitacao ──► Postgres (só ao confirmar) + cópia na planilha
 ```
 
-- **`atender-mensagem`** é o caminho comum: na Fase 4, o WhatsApp entra por ele também.
+- **`atender-mensagem`** é o caminho comum do simulador e do WhatsApp.
+- **`whatsapp-entrada`** recebe os avisos da Meta e confere a assinatura. **`whatsapp-responder`** cuida de cada mensagem: ignora repetidas, respeita o limite do dia e envia a resposta.
 - **`motor-menu`** decide o que o cliente quer, busca só os dados necessários e monta a resposta.
 - **`dados.*`** são os únicos que sabem de onde vem o catálogo (`DATA_SOURCE`).
 
-A lógica fica em `n8n/code/`: `motor.js` tem as telas, `leitura.js` entende o que o cliente escreve (regras fixas, sem IA) e `calculos.js` faz as contas e `planilha.js` lê a planilha. O `n8n-import.ps1` copia tudo para dentro dos nós. **Edite o arquivo, não o nó.**
+A lógica fica em `n8n/code/`: `motor.js` tem as telas, `leitura.js` entende o que o cliente escreve (regras fixas, sem IA) e `calculos.js` faz as contas, `planilha.js` lê a planilha e `whatsapp.js` traduz de e para o formato da Meta. O `n8n-import.ps1` copia tudo para dentro dos nós. **Edite o arquivo, não o nó.**
 
 ## Usar uma planilha do Google no lugar do banco
 
@@ -82,6 +83,48 @@ Ele confere tudo antes. Se faltar algo, diz o que é e não muda nada. Para alte
 - O pedido é gravado no banco, que é o oficial, e **copiado** para a aba `solicitacoes`. Mudar o status na planilha não muda no banco. Essa aba tem dados de clientes: compartilhe só com quem precisa.
 - Se o Google estiver fora do ar, o bot não consegue mostrar o cardápio.
 - O Google aceita [60 leituras por minuto](https://developers.google.com/workspace/sheets/api/limits) e cada mensagem que consulta o catálogo usa 2: dá para umas 30 dessas mensagens por minuto. Com mais movimento que isso, use o banco.
+
+## Ligar no WhatsApp de verdade
+
+Usa só a API oficial da Meta, com o **número de teste** que ela empresta. Seu número não vira bot.
+
+**1. Criar o app**
+
+1. Entre em [developers.facebook.com/apps](https://developers.facebook.com/apps) com a sua conta do Facebook e clique em **Criar app**.
+2. Escolha o caso de uso de **conectar com clientes pelo WhatsApp** e um portfólio empresarial (ele deixa criar um).
+3. No app, abra o WhatsApp e vá em **Configuração da API** (API Setup).
+
+**2. Juntar os 4 dados**
+
+| Dado | Onde fica |
+|---|---|
+| Identificação do número de telefone | Configuração da API |
+| Identificação da conta do WhatsApp Business | Configuração da API |
+| Token de acesso (**segredo**) | Configuração da API > Gerar token |
+| Chave secreta do app (**segredo**) | Configurações do app > Básico |
+
+Ainda em Configuração da API, no campo **Para**, cadastre o seu celular. O número de teste só conversa com os celulares cadastrados ali.
+
+**3. Ligar**
+
+```powershell
+.\scripts\conectar-whatsapp.ps1
+```
+
+Ele pergunta os 4 dados, confere tudo com a Meta, abre o túnel e registra o endereço sozinho. Não precisa mexer na tela de webhook. Depois, mande "oi" do seu celular para o número de teste.
+
+**No dia a dia**
+
+- **Ligou o PC de novo?** Rode `.\scripts\abrir-whatsapp.ps1`. O endereço do túnel muda a cada vez, e o script avisa a Meta. Para fechar: `-Fechar`.
+- **O bot parou de responder?** O token de teste vence rápido. Gere outro e rode o `conectar-whatsapp.ps1` de novo. O token que não vence usa um [usuário do sistema](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started).
+- **O seu "oi" chega, mas a resposta não?** Veja o erro no n8n, no nó "Enviar pelo WhatsApp" do `whatsapp-responder`. Se for `131030`, a Meta conhece o seu número sem o nono dígito: cadastre essa versão também no campo **Para**.
+- **Nada chega?** Confira se o app está no modo **Ao vivo** (Live). A Meta avisa que alguns avisos não saem no modo de desenvolvimento.
+
+**Segurança**
+
+- O túnel passa por um "porteiro" que só libera `/webhook/whatsapp`. O editor do n8n e o simulador nunca aparecem na internet.
+- Mensagem sem a assinatura da Meta é recusada.
+- Cada cliente recebe no máximo `MAX_MSGS_POR_NUMERO_DIA` respostas por dia (padrão 60).
 
 ## Economia de mensagens
 
@@ -126,6 +169,8 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 | `importar-catalogo.ps1 [-Pasta ... ou -Excel ...]` | Troca catálogo, respostas e agenda do banco pelos CSVs da pasta ou pelas abas do Excel |
 | `conectar-planilha.ps1 -Chave ... -Planilha ...` | Confere e liga o bot a uma planilha do Google |
 | `trocar-fonte.ps1 postgres` ou `sheets` | Escolhe de onde vem o catálogo |
+| `conectar-whatsapp.ps1` | Pergunta os dados da Meta, confere e liga o WhatsApp |
+| `abrir-whatsapp.ps1 [-Fechar]` | Abre (ou fecha) o túnel e avisa o endereço à Meta |
 | `n8n-import.ps1` | Leva `n8n/workflows/*.json` para o n8n e publica (**substitui** os de mesmo id) |
 | `n8n-export.ps1` | Salva os workflows do n8n em `n8n/workflows/` |
 
