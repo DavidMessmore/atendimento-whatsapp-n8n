@@ -10,6 +10,7 @@ const QUANTIDADE_MAXIMA = 999;
 const PREPARO_PADRAO_MIN = 30; // usado se o perfil não tiver "preparo_minutos"
 const DIAS_OFERECIDOS = 7; // quantos dias abertos mostrar
 const DIAS_PROCURADOS = 60; // até onde procurar dias abertos
+const FOLGA_DA_SUGESTAO_MIN = 15; // para o horário sugerido não vencer enquanto o cliente lê
 
 // ---------- Texto ----------
 
@@ -137,6 +138,13 @@ function diasDisponiveis(negocio, minimo) {
   return dias;
 }
 
+// O horário mais cedo que vale a pena sugerir, ou null
+function sugerirHorario(negocio, minimo) {
+  const comFolga = minimo + FOLGA_DA_SUGESTAO_MIN * MINUTO;
+  const [dia] = diasDisponiveis(negocio, comFolga);
+  return dia ? horariosDoDia(negocio, dia, comFolga)[0] : null;
+}
+
 // Devolve '' se o horário serve, ou a explicação para o cliente
 function problemaDoHorario(negocio, quando, minimo) {
   const momento = lerLocal(quando);
@@ -155,4 +163,4 @@ function nomeDoDia(data, agora) {
   return `${nome} (${dia.slice(8, 10)}/${dia.slice(5, 7)})`;
 }
 
-module.exports = { normalizar, cortar, lerQuantidade, lerHora, emCentavos, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, problemaDoHorario, nomeDoDia, escreverLocal, lerLocal }; // @so-testes
+module.exports = { DIA, DIAS, sugerirHorario, normalizar, cortar, lerQuantidade, lerHora, emCentavos, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, problemaDoHorario, nomeDoDia, escreverLocal, lerLocal }; // @so-testes

@@ -128,6 +128,8 @@ Memória de chat em Postgres por telefone, com as **últimas 6 mensagens** (conf
 - O **resumo diário** do básico ganha uma linha de uso de IA (tokens do dia e estimativa de custo pelo preço configurado em `AI_PRECO_ENTRADA_POR_MILHAO` e `AI_PRECO_SAIDA_POR_MILHAO`).
 - Documentar também: configurar **limite de gasto** e alertas na conta do provedor de IA do cliente.
 
+**Mensagens da Meta:** o Plano IA herda todas as regras de "Economia de mensagens (custo Meta)" do Plano Básico (`SPEC-1-plano-basico.md`, seção 8.1): uma resposta da IA por turno, sem enchimento, e o pedido completo em até 6 mensagens.
+
 ### O que dizer ao cliente
 - Custo = **WhatsApp (igual ao básico) + tokens de IA**. Os tokens variam com o modelo escolhido; com modelos pequenos e os limites acima, o custo por conversa é baixo e **tem teto**.
 - Sugestão de venda: mensalidade do Plano IA com uma franquia de conversas com IA; acima dela, o cliente paga a API direto na conta dele, ou o bot volta para o menu.

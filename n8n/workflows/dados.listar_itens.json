@@ -66,7 +66,7 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT coalesce(json_agg(linha), '[]') AS dados\nFROM (\n  SELECT *\n  FROM catalogo\n  WHERE disponivel AND categoria = $1\n  ORDER BY ordem, nome\n) AS linha;",
+        "query": "SELECT coalesce(json_agg(linha), '[]') AS dados\nFROM (\n  SELECT *\n  FROM catalogo\n  WHERE disponivel AND ($1 = '' OR categoria = $1)\n  ORDER BY ordem, nome\n) AS linha;",
         "options": {
           "queryReplacement": "={{ [$json.categoria] }}"
         }
@@ -101,7 +101,7 @@
         -340
       ],
       "parameters": {
-        "content": "## dados.listar_itens\nItens disponíveis de uma categoria.\n\nDevolve sempre **um** item: `{ dados: [...] }`. Quem chama não precisa saber se veio do Postgres ou de uma planilha.",
+        "content": "## dados.listar_itens\nItens disponíveis de uma categoria. Categoria vazia = todos (para o cliente que escreve vários itens de uma vez).\n\nDevolve sempre **um** item: `{ dados: [...] }`. Quem chama não precisa saber se veio do Postgres ou de uma planilha.",
         "width": 620,
         "height": 190
       }

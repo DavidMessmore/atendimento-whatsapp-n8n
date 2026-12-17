@@ -130,12 +130,12 @@ Status: `aguardando_confirmacao → confirmada → concluida`, ou `recusada` / `
 Usar **mensagens interativas** da Cloud API: **botões de resposta** (até 3 por mensagem) e **listas** (até 10 opções por lista). **Conferir os limites atuais na documentação da Meta**, inclusive o tamanho máximo dos títulos. Quando uma categoria tiver mais itens que o limite, paginar ("Ver mais").
 
 Fluxo do modo **pedido**:
-1. Qualquer mensagem → boas-vindas + **menu principal** (lista): *Ver cardápio/catálogo · Fazer pedido · Dúvidas · Falar com atendente*.
-2. Cardápio → lista de **categorias** → lista de **itens** (nome + preço) → detalhe do item com botões *Adicionar · Voltar*.
-3. Adicionar → pergunta a quantidade (botões 1, 2, 3 ou o cliente digita um número).
-4. Carrinho → botões *Continuar comprando · Finalizar · Limpar*.
-5. Finalizar → nome → retirada/entrega (e endereço/bairro) → horário desejado (respeitando `antecedencia_horas` e o horário de funcionamento).
-6. **Resumo calculado por código** (itens, total, taxa) → botões *Confirmar · Alterar · Cancelar*.
+1. Qualquer mensagem → boas-vindas + **menu principal** (lista), já com as **categorias** dentro quando tudo cabe em 10 opções; se não couber, *Ver cardápio/catálogo · Fazer pedido · Dúvidas · Falar com atendente*.
+2. Categoria → lista de **itens** (nome + preço). O cliente também pode escrever vários de uma vez: `10 pão de queijo, 2 baguete` (comparação simples de nomes, sem IA).
+3. Item → detalhe **com os botões de quantidade** (1, 2, 3 ou o cliente digita um número).
+4. Carrinho na mesma mensagem dos botões *Continuar comprando · Finalizar · Limpar*. Dali o cliente já pode escrever os dados de uma vez: `entrega, Centro, Rua Exemplo 10, amanhã 17h30`.
+5. Finalizar → **resumo calculado por código** (itens, total, taxa), com o nome do perfil do WhatsApp e, se o cliente não disse nada, a sugestão de retirada no horário mais cedo (respeitando `antecedencia_horas` e o horário de funcionamento). Se faltar algum dado, **uma** pergunta pede tudo junto.
+6. Botões do resumo: *Confirmar · Alterar · Cancelar*, ou *Confirmar retirada · Quero entrega · Alterar* quando a retirada é só uma sugestão.
 7. Confirmar → grava a solicitação como `aguardando_confirmacao`, responde "recebemos, já já confirmamos" e **avisa o responsável** com o resumo e botões *Aceitar · Recusar*.
 8. O responsável aceita/recusa no próprio WhatsApp → o cliente recebe a resposta e o status muda.
 
@@ -143,7 +143,7 @@ Modo **reserva/agendamento**: serviço (ou "mesa para quantas pessoas") → dia 
 
 Outros:
 - **Ver cardápio completo** (só se `cardapio_url` existir): envia o link com uma frase curta. Para catálogos grandes, o perfil pode desligar o pedido dentro do chat e deixar só o link + dúvidas + atendente.
-- **Dúvidas:** lista com as `respostas` da planilha.
+- **Dúvidas:** todas as `respostas` da planilha numa mensagem só; se não couberem, lista para escolher.
 - **Falar com atendente:** liga o modo humano; o bot para de responder aquele número até o responsável mandar `#bot <telefone>` ou passar 12 horas sem conversa.
 - **Texto livre** que o menu não entende: "Não entendi 😅" + menu principal. *(No Plano IA, é aqui que a IA entra.)*
 - **Fora do horário:** avisa o horário e permite só encomendas/agendamentos futuros.
@@ -169,12 +169,43 @@ Outros:
 - **Servidor:** um VPS pequeno do cliente (ver seção 10).
 - **Proteções:** no máximo `MAX_MSGS_POR_NUMERO_DIA` (padrão 60) respostas por número por dia; depois, só "um atendente vai continuar".
 
+### 8.1 Economia de mensagens (custo Meta)
+
+**Contexto de custo** (conferido em 16/12/2026 na [página de preços da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing); conferir de novo antes de passar preço):
+- Mensagens do cliente para a empresa são grátis.
+- Cada mensagem **entregue** pela empresa conta. Mensagens de serviço (resposta dentro da janela de 24 h): **1.000 grátis por mês por número**, sem acumular; depois, cobradas por mensagem (Brasil: ~R$ 0,035, valor visto em fontes de terceiros; confirmar na tabela oficial em BRL). Vale desde 01/10/2026.
+- Fora da janela de 24 h, só dá para enviar **template** aprovado (cobrado à parte). Desde 01/10/2026, template de utilidade dentro da janela também deixou de ser grátis.
+- **Sem forma de pagamento cadastrada na conta, a Meta para de entregar** as mensagens quando a cota grátis acaba.
+- A Meta já publicou uma tabela nova que vale a partir de 01/01/2027.
+
+**Regras:**
+
+| | Regra | Fase |
+|---|---|---|
+| a | **Uma mensagem por turno do bot.** Nunca enviar várias seguidas quando uma resolve. O texto vai no corpo da mensagem interativa (botões/lista), não separado. | 1 e 2 (feito) |
+| b | **Fluxo enxuto**, juntando etapas: o item já vem com os botões de quantidade; carrinho e *Continuar / Finalizar / Limpar* na mesma mensagem; nome + retirada/entrega na mesma pergunta quando der; erro de digitação corrigido na mesma mensagem que repete a pergunta. | 1 e 2 (feito) |
+| c | **Nada de enchimento** ("um momento...", "processando...", "ok!"). | todas |
+| d | Se o perfil tiver `cardapio_url`, *Ver cardápio* manda o link (1 mensagem) em vez de navegar por listas. | **7** (perfis) |
+| e | **Meta:** pedido completo, do início à confirmação, em **no máximo 6 mensagens do bot**. Dúvida simples: 1 ou 2. | 1 e 2 (feito) |
+| f | **Avisos ao responsável:** ele provavelmente está fora da janela de 24 h, o que exigiria template pago. Config `AVISOS_CANAL` = `whatsapp_template` \| `email` \| `telegram` (padrão `email`, grátis), também para o resumo diário. Se for WhatsApp, usar template de utilidade aprovado e documentar como criar na Meta. | **5** (responsável) |
+| g | **Contador de custo:** registrar no Postgres cada mensagem enviada (número, data, categoria `servico`/`template`) e calcular o uso do mês por número do negócio. | **5** (resumo diário) |
+| h | **Só API oficial** (WhatsApp Cloud API). Nada de conectores não oficiais. | todas |
+
+**Medido na Fase 2 (mensagens do bot, da saudação à confirmação):** 2 itens com entrega, escrevendo os dados: 5 · 1 item com retirada, só com toques: 6 · dúvida simples: 2. **Passam da meta:** entrega escrita só no resumo: 7 · entrega pedida pelo botão: 8 · cada item a mais escolhido por toques: +4 (por isso o bot ensina a escrever vários de uma vez).
+
+**Detalhes da regra g:**
+- Configs: `META_FRANQUIA_GRATIS=1000`, `META_PRECO_MSG_SERVICO=0.035`, `META_PRECO_TEMPLATE=0.035`, `META_ORCAMENTO_MENSAL` (opcional).
+- O resumo diário mostra as mensagens enviadas no mês, quanto falta da franquia grátis e o custo estimado.
+- Alerta ao responsável ao chegar em 80% da franquia e ao passar do orçamento.
+
+**A decidir na Fase 5:** com os avisos por e-mail ou Telegram, o responsável não tem os botões *Aceitar · Recusar* do WhatsApp (seção 6, passos 7 e 8). Definir como ele responde em cada canal.
+
 ---
 
 ## 9. Testes
 
-1. Testes do código do motor (`n8n/code/*.test.js`): transições de estado, cálculo do total e da taxa, antecedência, horários livres, paginação de listas.
-2. **Roteiros de conversa** em `tests/roteiros/*.json` (pelo menos 15, cobrindo os 3 perfis) e o script `scripts/testar-roteiros.ps1`, que os roda pelo **simulador** e mostra um placar. Exemplos: pedido completo; carrinho com 3 itens e alteração; encomenda sem antecedência suficiente; reserva em horário lotado; atendente; mensagem repetida; sessão expirada; fora do horário.
+1. Testes do código do motor (`n8n/code/*.test.js`): transições de estado, cálculo do total e da taxa, antecedência, horários livres, paginação de listas. Os roteiros **contam as mensagens do bot** e mostram a média por conversa; o "pedido completo" falha se passar de 6 (seção 8.1).
+2. **Roteiros de conversa** em `tests/roteiros/*.json` (pelo menos 15, cobrindo os 3 perfis) e o script `scripts/testar-roteiros.ps1`, que os roda pelo **simulador** e mostra um placar, com a média de mensagens do bot por conversa. Exemplos: pedido completo; carrinho com 3 itens e alteração; encomenda sem antecedência suficiente; reserva em horário lotado; atendente; mensagem repetida; sessão expirada; fora do horário.
 3. **Teste de adaptador:** os mesmos roteiros passam com `DATA_SOURCE=sheets` e com `DATA_SOURCE=postgres`.
 
 ---
@@ -202,9 +233,9 @@ Documentar em `docs/IMPLANTACAO.md`:
 | **2. Carrinho e pedido** | carrinho, resumo, confirmação, solicitação gravada | fazer um pedido pelo simulador e ver a solicitação |
 | **3. Adaptador Google Sheets** | `DATA_SOURCE=sheets` com a planilha modelo | trocar a fonte e repetir o pedido |
 | **4. WhatsApp real** | túnel + Cloud API (número de teste da Meta) + botões e listas | usar pelo celular |
-| **5. Responsável** | avisos com Aceitar/Recusar, modo atendente, `#bot`, resumo diário | aceitar um pedido pelo WhatsApp |
+| **5. Responsável** | avisos com Aceitar/Recusar pelo `AVISOS_CANAL` (8.1 f), modo atendente, `#bot`, resumo diário com contador de custo (8.1 g) | aceitar um pedido pelo WhatsApp |
 | **6. Reserva/agendamento** | perfil `restaurante` (reserva) e `salao` (agendamento) | reservar uma mesa |
-| **7. Perfil cosméticos + roteiros** | 3º perfil + `testar-roteiros.ps1` com os 3 perfis | rodar o placar |
+| **7. Perfil cosméticos + roteiros** | 3º perfil + *Ver cardápio* pelo link (8.1 d) + `testar-roteiros.ps1` com os 3 perfis | rodar o placar |
 | **8. Implantação** | perfil `prod` (Caddy) + `docs/IMPLANTACAO.md` | revisão do passo a passo |
 | **9. Portfólio** | README (inglês e português) com o comparativo dos planos, diagrama, licença MIT, nada pessoal | revisão final |
 

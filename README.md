@@ -22,7 +22,7 @@ Abra <http://localhost:5680>. Na primeira vez o n8n pede para criar uma conta de
 
 ## Como testar o atendimento
 
-Abra <http://localhost:5680/webhook/simulador> no Chrome ou no Edge: é uma tela de chat que faz o papel do WhatsApp. Ao confirmar um pedido, ela mostra o número da solicitação gravada.
+Abra <http://localhost:5680/webhook/simulador> no Chrome ou no Edge: é uma tela de chat que faz o papel do WhatsApp. Ela conta as mensagens do bot e, ao confirmar um pedido, mostra o número da solicitação gravada.
 
 Para ver os pedidos no banco:
 
@@ -30,7 +30,7 @@ Para ver os pedidos no banco:
 docker exec atendimento-whatsapp-postgres-1 psql -U atendimento -d app -c "select id, nome, total, data_hora_desejada, status from solicitacoes order by id desc"
 ```
 
-Para testar o código do motor (precisa do Node.js): `node --test n8n/code/*.test.js`
+Para testar o código do motor (precisa do Node.js): `node --test --test-reporter=spec n8n/code/*.test.js`. No fim sai um placar com as mensagens do bot em cada roteiro.
 
 Para desligar, sem perder dados: `.\scripts\parar.ps1`
 
@@ -47,7 +47,17 @@ simulador ──► atender-mensagem ──► motor-menu ──► dados.* ─�
 - **`motor-menu`** decide o que o cliente quer, busca só os dados necessários e monta a resposta.
 - **`dados.*`** são os únicos que sabem de onde vem o catálogo (`DATA_SOURCE`).
 
-A lógica fica em `n8n/code/`: `motor.js` tem as telas e `calculos.js` tem as contas. O `n8n-import.ps1` copia os dois para dentro dos nós. **Edite o arquivo, não o nó.**
+A lógica fica em `n8n/code/`: `motor.js` tem as telas, `leitura.js` entende o que o cliente escreve (regras fixas, sem IA) e `calculos.js` faz as contas. O `n8n-import.ps1` copia os três para dentro dos nós. **Edite o arquivo, não o nó.**
+
+## Economia de mensagens
+
+A Meta cobra por mensagem **entregue** pela empresa, depois de 1.000 grátis por mês por número. Por isso:
+
+- Cada turno do bot é **uma** mensagem, com texto e botões juntos. Os testes falham se sair mais de uma.
+- O cliente pode escrever tudo de uma vez: `10 pão de queijo, 2 baguete` e depois `entrega, Centro, Rua Exemplo 10, amanhã 17h30`.
+- O pedido completo tem limite de 6 mensagens nos roteiros. Se uma mudança no código passar disso, o teste falha.
+
+As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-basico.md).
 
 ## Regras do pedido
 

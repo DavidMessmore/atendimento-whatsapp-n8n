@@ -44,6 +44,7 @@
   const conversa = document.getElementById('conversa');
   const campo = document.getElementById('texto');
   let telefone;
+  let enviadas; // mensagens do bot: é o que a Meta cobra
   let fila = Promise.resolve(); // uma mensagem de cada vez, na ordem
 
   function balao(texto, classe) {
@@ -86,13 +87,14 @@
         const r = await fetch('simular', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ telefone: quem, ...mensagem }),
+          body: JSON.stringify({ telefone: quem, nome_perfil: 'Cliente Teste', ...mensagem }),
         });
         const corpo = await r.json();
         if (quem !== telefone) return; // trocou de cliente no meio do caminho
         if (!r.ok) throw new Error(corpo.erro || corpo.message);
         for (const resposta of corpo.respostas) {
           balao(resposta.texto, '');
+          contar(enviadas + 1);
           opcoes(resposta.opcoes || resposta.botoes || []);
         }
         const salva = corpo.solicitacao_salva;
@@ -104,10 +106,15 @@
     });
   }
 
+  function contar(total) {
+    enviadas = total;
+    document.getElementById('numero').textContent = `${telefone} · mensagens do bot: ${enviadas}`;
+  }
+
   function novoCliente() {
     // DDD 00 não existe: nunca será o telefone de alguém
     telefone = `55009${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
-    document.getElementById('numero').textContent = `Cliente fictício ${telefone}`;
+    contar(0);
     conversa.replaceChildren();
     enviar({ texto: 'Oi' }, 'Oi');
     campo.focus();

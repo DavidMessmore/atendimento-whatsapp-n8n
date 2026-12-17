@@ -103,14 +103,21 @@ test('página que não existe mais cai na última', () => {
   assert.deepEqual(opcoes.map((o) => o.id), ['item:P9', 'item:P10', 'cats:1']);
 });
 
-test('detalhe do item', () => {
-  const { resposta } = conversar({ id_do_botao: 'item:PAO02' }, { dados: [pao] });
-  assert.equal(resposta.texto, '*Pão de queijo*\nR$ 4,50 / un\nAssado na hora\nContém leite');
-  assert.deepEqual(resposta.botoes.map((b) => b.id), ['add:PAO02', 'cat:1:Pães', 'menu']);
-  const encomenda = conversar({ id_do_botao: 'item:PAO02' }, { dados: [{ ...pao, antecedencia_horas: 48, disponivel: false }] });
-  assert.match(encomenda.resposta.texto, /48 horas de antecedência/);
-  assert.match(encomenda.resposta.texto, /Indisponível/);
-  assert.ok(!encomenda.resposta.botoes.some((b) => b.titulo === 'Adicionar'));
+test('detalhe do item já vem com os botões de quantidade', () => {
+  const { resposta, nova_sessao } = conversar({ id_do_botao: 'item:PAO02' }, { dados: [pao] });
+  assert.match(resposta.texto, /^\*Pão de queijo\*\nR\$ 4,50 \/ un\nAssado na hora\nContém leite\n\nQuantos\?/);
+  assert.deepEqual(resposta.botoes.map((b) => b.id), ['qtd:1:PAO02', 'qtd:2:PAO02', 'qtd:3:PAO02']);
+  assert.equal(nova_sessao.estado, 'quantidade');
+  const falta = conversar({ id_do_botao: 'item:PAO02' }, { dados: [{ ...pao, antecedencia_horas: 48, disponivel: false }] }).resposta;
+  assert.match(falta.texto, /48 horas de antecedência[\s\S]*Indisponível/);
+  assert.deepEqual(falta.botoes.map((b) => b.id), ['cat:1:Pães', 'menu']);
+});
+
+test('menu principal já traz as categorias, se couberem em 10 opções', () => {
+  const menu = (total) => conversar({ texto: 'oi' }, { sessao: null, dados: Array.from({ length: total }, (_, i) => ({ categoria: `C${i}` })) }).resposta.opcoes.map((o) => o.titulo);
+  assert.deepEqual(menu(2), ['C0', 'C1', 'Dúvidas', 'Falar com atendente']);
+  assert.equal(menu(8).length, 10);
+  assert.deepEqual(menu(9), ['Ver cardápio', 'Fazer pedido', 'Dúvidas', 'Falar com atendente']);
 });
 
 test('sem dados: avisa e volta ao menu, sem quebrar', () => {
@@ -121,10 +128,12 @@ test('sem dados: avisa e volta ao menu, sem quebrar', () => {
   }
 });
 
-test('dúvidas: lista e resposta', () => {
-  const dados = [{ pergunta_curta: 'Horário', resposta: 'Das 6h às 20h.' }];
-  const { id } = conversar({ id_do_botao: 'duvidas:1' }, { dados }).resposta.opcoes[0];
-  assert.equal(conversar({ id_do_botao: id }, { dados }).resposta.texto, 'Das 6h às 20h.');
+test('dúvidas: tudo junto se couber; senão, lista', () => {
+  const dados = [{ pergunta_curta: 'Horário', resposta: 'Das 6h às 20h.' }, { pergunta_curta: 'Pix', resposta: 'Sim.' }];
+  assert.equal(conversar({ id_do_botao: 'duvidas:1' }, { dados }).resposta.texto, '*Horário*\nDas 6h às 20h.\n\n*Pix*\nSim.');
+  dados[0].resposta = 'x'.repeat(1020);
+  const { opcoes } = conversar({ id_do_botao: 'duvidas:1' }, { dados }).resposta;
+  assert.equal(conversar({ id_do_botao: opcoes[1].id }, { dados }).resposta.texto, 'Sim.');
 });
 
 test('cardápio completo só aparece quando há link', () => {

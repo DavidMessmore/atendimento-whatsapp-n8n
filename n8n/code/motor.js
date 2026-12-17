@@ -2,16 +2,20 @@
 //
 // Trabalha em dois passos, porque no meio deles o n8n busca os dados:
 //   1. decidir(entrada)          -> o que o cliente quer e qual consulta fazer
-//   2. montar(entrada, resultado) -> as respostas, a nova sessão e, no fim do
+//   2. montar(entrada, resultado) -> a resposta, a nova sessão e, no fim do
 //                                    pedido, a solicitação a gravar
 //
 // Aqui não há acesso a banco nem a WhatsApp: só entra e sai informação.
-// É isso que permite testar tudo com "node --test". As contas (dinheiro e
-// horários) ficam em calculos.js.
-const { normalizar, cortar, lerQuantidade, lerHora, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, problemaDoHorario, nomeDoDia } = require('./calculos.js'); // @so-testes
+// É isso que permite testar tudo com "node --test". As contas ficam em
+// calculos.js e a leitura do que o cliente escreve, em leitura.js.
+//
+// ECONOMIA: a Meta cobra por mensagem entregue. Por isso cada turno é UMA
+// mensagem, com texto e botões juntos, e as perguntas vêm agrupadas.
+const { normalizar, cortar, lerQuantidade, lerHora, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, sugerirHorario, problemaDoHorario, nomeDoDia } = require('./calculos.js'); // @so-testes
+const { lerItens, procurarItem, lerDados, limparNome } = require('./leitura.js'); // @so-testes
 
 const MINUTOS_DE_SESSAO = 30;
-const MAXIMO_DE_ITENS = 20; // itens diferentes no carrinho, para o resumo caber numa mensagem
+const MAXIMO_DE_ITENS = 20; // itens diferentes no carrinho
 
 // Limites das mensagens do WhatsApp (conferidos em dez/2026)
 const LIMITE = { opcoes: 10, botoes: 3, tituloOpcao: 24, descricaoOpcao: 72, tituloBotao: 20, textoComOpcoes: 1024, texto: 4096 };
@@ -72,8 +76,8 @@ function juntar(...partes) {
 }
 
 // O "estado" guardado na sessão diz como entender o próximo texto do cliente
-function tela(estado, ...respostas) {
-  return { estado, respostas };
+function tela(estado, resposta) {
+  return { estado, resposta };
 }
 
 // ---------- Passo 1: o que o cliente quer? ----------
@@ -104,7 +108,6 @@ function lerId(id) {
     case 'link': return { acao: 'link' };
     case 'atendente': return { acao: 'atendente' };
     // carrinho
-    case 'add': return { acao: 'pedir_quantidade', produto: tudo };
     case 'qtd': return { acao: 'adicionar', produto: semPrimeiro, valor: resto[0] };
     case 'carrinho': return { acao: 'carrinho' };
     case 'limpar': return { acao: 'cancelar' };
@@ -113,10 +116,7 @@ function lerId(id) {
     // fechamento do pedido
     case 'finalizar': return { acao: 'seguir' };
     case 'entrega': return { acao: 'responder_entrega', valor: tudo };
-    case 'bairros': return { acao: 'seguir', pagina };
-    case 'bairro': return { acao: 'responder_bairro', valor: tudo };
-    case 'outro_bairro': return { acao: 'bairro_nao_atendido' };
-    case 'dias': return { acao: 'responder_dia', valor: '' };
+    case 'dias': return { acao: 'trocar', valor: 'quando' };
     case 'dia': return { acao: 'responder_dia', valor: tudo };
     case 'horas': return { acao: 'responder_dia', valor: semPrimeiro, pagina };
     case 'hora': return { acao: 'responder_hora', valor: tudo };
@@ -128,22 +128,21 @@ function lerId(id) {
   }
 }
 
-// Quando o bot fez uma pergunta, o texto do cliente é a resposta dela
-function lerResposta(estado, escrito, carrinho) {
-  switch (estado) {
-    case 'quantidade': return { acao: 'adicionar', produto: carrinho.pendente, valor: escrito };
-    case 'nova_quantidade': return { acao: 'mudar_quantidade', produto: carrinho.pendente, valor: escrito };
-    case 'nome': return { acao: 'responder_nome', valor: escrito };
-    case 'endereco': return { acao: 'responder_endereco', valor: escrito };
-    case 'hora': return { acao: 'responder_hora', valor: escrito };
-    // Aqui a resposta é por botão: repete a pergunta
-    case 'entrega':
-    case 'bairro':
-    case 'dia':
-    case 'resumo': return { acao: 'seguir', aviso: 'Não entendi 😅 Escolha uma das opções.' };
-    default: return { acao: 'nao_entendi' };
-  }
+// Texto livre: o que significa depende da última tela que o cliente viu
+function lerTexto(estado, escrito, carrinho) {
+  if (estado === 'quantidade' && lerQuantidade(escrito)) return { acao: 'adicionar', produto: carrinho.pendente, valor: escrito };
+  if (estado === 'nova_quantidade') return { acao: 'mudar_quantidade', produto: carrinho.pendente, valor: escrito };
+  if (estado === 'nome') return { acao: 'responder_nome', valor: escrito };
+  if (estado === 'hora' && lerHora(escrito)) return { acao: 'responder_hora', valor: escrito };
+  // Em "dados" esperamos um endereço, que também pode começar com número
+  if (estado !== 'dados' && lerItens(escrito)) return { acao: 'adicionar_varios', valor: escrito, consulta: 'listar_itens', argumento: '' };
+  if (estado === 'quantidade') return { acao: 'adicionar', produto: carrinho.pendente, valor: escrito };
+  if (['carrinho', 'dados', 'dia', 'hora', 'resumo'].includes(estado)) return { acao: 'responder_dados', valor: escrito, estado };
+  return { acao: 'nao_entendi' };
 }
+
+// Telas que mostram o menu principal, que já traz as categorias
+const COM_CATEGORIAS = ['boas_vindas', 'menu', 'nao_entendi', 'cancelar'];
 
 function decidir({ mensagem, sessao, agora }) {
   const carrinho = carrinhoDaSessao(sessao, agora);
@@ -156,8 +155,9 @@ function decidir({ mensagem, sessao, agora }) {
     else if (!sessaoVale(sessao, agora)) decisao = { acao: 'boas_vindas' };
     else if (palavra === 'cancelar') decisao = { acao: 'cancelar' };
     else if (palavra) decisao = lerId(palavra);
-    else decisao = lerResposta(sessao.estado, String(mensagem.texto ?? '').trim(), carrinho);
+    else decisao = lerTexto(sessao.estado, String(mensagem.texto ?? '').trim(), carrinho);
   }
+  if (COM_CATEGORIAS.includes(decisao.acao)) decisao.consulta = 'listar_categorias';
   if (decisao.consulta) return { ...decisao, ids: [] };
 
   // Nas telas de carrinho, busca os itens dele (e o produto em questão) para
@@ -167,53 +167,99 @@ function decidir({ mensagem, sessao, agora }) {
 }
 
 // ---------- Passo 2: montar a resposta ----------
-// Cada tela recebe o contexto: { telefone, agora, negocio, dados, carrinho }
-// mais o que foi decidido no passo 1. Elas podem alterar ctx.carrinho.
+// Cada tela recebe o contexto (ctx): { telefone, nome_perfil, agora, negocio,
+// dados, carrinho } e o que foi decidido no passo 1. Elas podem alterar
+// ctx.carrinho.
 
 function menuPrincipal(ctx, conteudo) {
   const { negocio, carrinho } = ctx;
-  const opcoes = negocio.menu_principal
-    .filter(({ acao }) => acao !== 'cardapio_completo' || negocio.cardapio_url)
-    .map(({ acao, titulo }) => {
-      if (!Object.hasOwn(ACOES_DO_MENU, acao)) throw new Error(`negocio.json: ação desconhecida no menu_principal: "${acao}"`);
-      return [ACOES_DO_MENU[acao], titulo];
-    });
   const quantos = carrinho.itens?.length ?? 0;
+  const entradas = negocio.menu_principal.filter(({ acao }) => acao !== 'cardapio_completo' || negocio.cardapio_url);
+  for (const { acao } of entradas) {
+    if (!Object.hasOwn(ACOES_DO_MENU, acao)) throw new Error(`negocio.json: ação desconhecida no menu_principal: "${acao}"`);
+  }
+
+  // Se couber, as categorias entram no lugar de "Ver cardápio" e "Fazer
+  // pedido": o cliente chega aos itens com uma mensagem a menos.
+  const ehCompra = ({ acao }) => acao === 'ver_cardapio' || acao === 'fazer_pedido';
+  const compras = entradas.filter(ehCompra);
+  const categorias = ctx.consulta === 'listar_categorias' ? ctx.dados.map(({ categoria }) => [`cat:1:${categoria}`, categoria]) : [];
+  const total = entradas.length - compras.length + categorias.length + (quantos > 0 ? 1 : 0);
+  const juntas = categorias.length > 0 && total <= LIMITE.opcoes;
+
+  const opcoes = entradas.flatMap((entrada) => {
+    if (juntas && ehCompra(entrada)) return entrada === compras[0] ? categorias : [];
+    return [[ACOES_DO_MENU[entrada.acao], entrada.titulo]];
+  });
   if (quantos > 0) opcoes.unshift(['carrinho', `Ver carrinho (${quantos})`]);
   return tela('menu', lista(conteudo, opcoes));
 }
 
 const produtoDe = (ctx) => ctx.dados.find(({ id }) => id === ctx.produto);
-const semProduto = (ctx) => menuPrincipal(ctx, 'Esse item não está disponível agora. Escolha uma opção:');
+const contaDe = (ctx) => calcularPedido(ctx.carrinho, ctx.dados, ctx.negocio);
+const prazoMinimo = (ctx) => primeiroMomento(ctx.negocio, contaDe(ctx).linhas, ctx.agora);
+const nomeDoCliente = (ctx) => ctx.carrinho.nome || limparNome(ctx.nome_perfil);
+const tiposDeEntrega = ({ negocio }) => (negocio.entrega?.tipos?.length ? negocio.entrega.tipos : ['retirada']);
+const taxasDe = ({ negocio }) => negocio.entrega?.taxa_por_bairro ?? {};
 
-// Calcula o pedido e tira do carrinho o que ficou indisponível
+// Tira do carrinho o que ficou indisponível e devolve o aviso, se tirou algo
 function conferirCarrinho(ctx) {
-  const conta = calcularPedido(ctx.carrinho, ctx.dados, ctx.negocio);
-  ctx.carrinho.itens = conta.linhas.map(({ id, qtd }) => ({ id, qtd }));
-  const aviso = conta.indisponiveis > 0 ? 'Um ou mais itens ficaram indisponíveis e saíram do carrinho.' : '';
-  return { conta, aviso };
+  const { linhas, indisponiveis } = contaDe(ctx);
+  ctx.carrinho.itens = linhas.map(({ id, qtd }) => ({ id, qtd }));
+  return indisponiveis > 0 ? 'Um ou mais itens ficaram indisponíveis e saíram do carrinho.' : '';
 }
 
-function textoDosItens(linhas) {
-  return linhas.map(({ qtd, nome, subtotal }) => `${qtd}x ${nome}: ${dinheiro(subtotal)}`).join('\n');
+// Monta a mensagem com os itens no meio, dando a eles só o espaço que sobra.
+// O total nunca pode ser cortado: se faltar espaço, some parte da lista.
+function comItens(linhas, antes, depois) {
+  const textos = linhas.map(({ qtd, nome, subtotal }) => `${qtd}x ${cortar(nome, 40)}: ${dinheiro(subtotal)}`);
+  for (let quantas = textos.length; ; quantas -= 1) {
+    const resto = textos.length - quantas;
+    const itens = [...textos.slice(0, quantas), resto > 0 && `… e mais ${resto} itens`].filter(Boolean).join('\n');
+    const conteudo = juntar(`${antes}\n${itens}`, depois);
+    if (Array.from(conteudo).length <= LIMITE.textoComOpcoes || quantas === 0) return conteudo;
+  }
 }
 
-function telaCarrinho(ctx, aviso) {
-  const { conta, aviso: saiu } = conferirCarrinho(ctx);
+// Um exemplo de resposta completa, com os dados do próprio negócio
+function exemploDeDados(ctx) {
+  const tipos = tiposDeEntrega(ctx);
+  const tipo = ctx.carrinho.entrega ?? (tipos.includes('entrega') ? 'entrega' : 'retirada');
+  const [bairro] = Object.keys(taxasDe(ctx));
+  return [
+    !nomeDoCliente(ctx) && 'Maria',
+    !ctx.carrinho.entrega && tipos.length > 1 && tipo,
+    ...(tipo === 'entrega' && !ctx.carrinho.endereco ? [bairro, 'Rua Exemplo 10'] : []),
+    'amanhã 17h',
+  ].filter(Boolean).join(', ');
+}
+
+function telaCarrinho(ctx, avisoInicial) {
+  const aviso = juntar(avisoInicial, conferirCarrinho(ctx));
   delete ctx.carrinho.pendente;
-  if (conta.linhas.length === 0) return menuPrincipal(ctx, juntar(aviso, saiu, 'Seu carrinho está vazio. Escolha uma opção:'));
-  return tela(
-    'carrinho',
-    texto(juntar(aviso, saiu, `*Seu carrinho*\n${textoDosItens(conta.linhas)}`, `Subtotal: ${dinheiro(conta.subtotal)}`)),
-    botoes('O que deseja fazer?', [['cats:1', 'Continuar comprando'], ['finalizar', 'Finalizar'], ['limpar', 'Limpar']]),
-  );
+  const { linhas, subtotal } = contaDe(ctx);
+  if (linhas.length === 0) return menuPrincipal(ctx, juntar(aviso, 'Seu carrinho está vazio. Escolha uma opção:'));
+  return tela('carrinho', botoes(
+    comItens(
+      linhas,
+      juntar(aviso, '*Seu carrinho*'),
+      juntar(`Subtotal: ${dinheiro(subtotal)}`, `Toque em Finalizar ou já escreva como quer receber. Exemplo: ${exemploDeDados(ctx)}`),
+    ),
+    [['cats:1', 'Continuar comprando'], ['finalizar', 'Finalizar'], ['limpar', 'Limpar']],
+  ));
 }
 
-function perguntarQuantidade(item, aviso) {
-  return tela('quantidade', botoes(
-    juntar(aviso, `Quantos de *${item.nome}*? (preço por ${item.unidade})\nToque num botão ou digite o número.`),
-    [1, 2, 3].map((n) => [`qtd:${n}:${item.id}`, String(n)]),
-  ));
+const QUANTIDADE_INVALIDA = 'Preciso de um número inteiro de 1 a 999.';
+
+// Devolve '' se colocou, ou o motivo de não poder
+function colocarNoCarrinho({ carrinho }, item, quantidade) {
+  carrinho.itens ??= [];
+  const existente = carrinho.itens.find(({ id }) => id === item.id);
+  if ((existente?.qtd ?? 0) + quantidade > 999) return `${QUANTIDADE_INVALIDA} Você já tem ${existente.qtd} no carrinho.`;
+  if (existente) existente.qtd += quantidade;
+  else if (carrinho.itens.length >= MAXIMO_DE_ITENS) return `O carrinho aceita até ${MAXIMO_DE_ITENS} itens diferentes.`;
+  else carrinho.itens.push({ id: item.id, qtd: quantidade });
+  return '';
 }
 
 function perguntarNovaQuantidade(item, aviso) {
@@ -223,60 +269,72 @@ function perguntarNovaQuantidade(item, aviso) {
   ));
 }
 
-const QUANTIDADE_INVALIDA = 'Preciso de um número inteiro de 1 a 999.';
-
-// Faz a próxima pergunta que falta para fechar o pedido. Quando não falta
-// nada, mostra o resumo. Alterar um dado é só apagá-lo e chamar esta função.
+// Leva o pedido adiante: se falta algum dado, pergunta tudo que falta DE UMA
+// VEZ; senão mostra o resumo. Alterar um dado é só apagá-lo e chamar isto.
 function proximaPergunta(ctx, avisoInicial) {
-  const { negocio, agora, carrinho } = ctx;
-  const { aviso: saiu } = conferirCarrinho(ctx);
-  let aviso = juntar(avisoInicial, saiu);
+  const { negocio, carrinho } = ctx;
+  const aviso = juntar(avisoInicial, conferirCarrinho(ctx));
   if (carrinho.itens.length === 0) return telaCarrinho(ctx, aviso);
 
-  if (!carrinho.nome) return tela('nome', texto(juntar(aviso, 'Qual é o seu nome?')));
-
-  const tipos = negocio.entrega?.tipos ?? ['retirada'];
+  const tipos = tiposDeEntrega(ctx);
   if (tipos.length === 1) [carrinho.entrega] = tipos;
-  if (!tipos.includes(carrinho.entrega)) {
-    const titulos = { retirada: 'Retirar na loja', entrega: 'Receber em casa' };
-    return tela('entrega', botoes(juntar(aviso, 'Como prefere receber?'), tipos.map((tipo) => [`entrega:${tipo}`, titulos[tipo] ?? tipo])));
-  }
+  else if (!tipos.includes(carrinho.entrega)) delete carrinho.entrega;
 
+  const bairros = Object.keys(taxasDe(ctx));
+  const faltam = [];
+  if (!nomeDoCliente(ctx)) {
+    faltam.push('seu nome');
+    if (!carrinho.entrega) faltam.push(`retirada ou entrega (com ${bairros.length > 0 ? 'bairro, ' : ''}rua e número)`);
+  }
   if (carrinho.entrega === 'entrega') {
-    const taxas = negocio.entrega.taxa_por_bairro ?? {};
-    const bairros = Object.keys(taxas);
-    if (bairros.length > 0 && !bairros.includes(carrinho.bairro)) {
-      const opcoes = bairros.map((bairro) => [`bairro:${bairro}`, bairro, `Taxa: ${dinheiro(Math.round(taxas[bairro] * 100))}`]);
-      return tela('bairro', listaPaginada(juntar(aviso, 'Qual é o seu bairro?'), opcoes, ctx.pagina, (p) => `bairros:${p}`, ['outro_bairro', 'Outro bairro']));
-    }
-    if (!carrinho.endereco) return tela('endereco', texto(juntar(aviso, 'Qual é o endereço? Escreva rua, número e, se tiver, complemento.')));
+    if (bairros.length > 0 && !bairros.includes(carrinho.bairro)) faltam.push('bairro');
+    if (!carrinho.endereco) faltam.push('rua e número');
   }
+  if (faltam.length > 0) return perguntarDados(ctx, faltam, aviso);
 
-  const { linhas } = calcularPedido(carrinho, ctx.dados, negocio);
-  const minimo = primeiroMomento(negocio, linhas, agora);
+  if (carrinho.dia && !carrinho.quando) return perguntarHora(ctx, carrinho.dia, aviso);
   if (carrinho.quando) {
-    const problema = problemaDoHorario(negocio, carrinho.quando, minimo);
-    if (problema) {
-      delete carrinho.quando;
-      aviso = juntar(aviso, problema);
-    }
+    const problema = problemaDoHorario(negocio, carrinho.quando, prazoMinimo(ctx));
+    return problema ? perguntarDia(ctx, juntar(aviso, problema)) : telaResumo(ctx, carrinho.quando, aviso);
   }
-  if (!carrinho.quando) return perguntarDia(ctx, minimo, aviso);
-  return telaResumo(ctx, aviso);
+  const sugestao = sugerirHorario(negocio, prazoMinimo(ctx));
+  return sugestao ? telaResumo(ctx, sugestao, aviso) : perguntarDia(ctx, aviso);
 }
 
-function perguntarDia(ctx, minimo, aviso) {
-  const dias = diasDisponiveis(ctx.negocio, minimo);
+function perguntarDados(ctx, faltam, aviso) {
+  const { carrinho } = ctx;
+  const fazEntrega = tiposDeEntrega(ctx).includes('entrega');
+  const taxas = Object.entries(taxasDe(ctx)).map(([bairro, taxa]) => `${bairro} (${dinheiro(Math.round(taxa * 100))})`);
+  const pedidos = carrinho.quando ? faltam : [...faltam, 'dia e horário, se não for o mais cedo possível'];
+  const conteudo = juntar(
+    aviso,
+    `Para fechar, escreva numa mensagem só:\n${pedidos.map((pedido) => `• ${pedido}`).join('\n')}`,
+    `Exemplo: ${exemploDeDados(ctx)}`,
+    fazEntrega && carrinho.entrega !== 'retirada' && taxas.length > 0 && `Entregamos em: ${taxas.join(', ')}.`,
+  );
+  const podeDesistir = carrinho.entrega === 'entrega' && tiposDeEntrega(ctx).includes('retirada');
+  return tela('dados', podeDesistir ? botoes(conteudo, [['entrega:retirada', 'Retirar na loja']]) : texto(conteudo));
+}
+
+function perguntarDia(ctx, aviso) {
+  delete ctx.carrinho.quando;
+  delete ctx.carrinho.dia;
+  const dias = diasDisponiveis(ctx.negocio, prazoMinimo(ctx));
   if (dias.length === 0) return menuPrincipal(ctx, juntar(aviso, 'Não encontrei um horário livre para este pedido. Fale com um atendente, por favor.'));
-  const prazo = Math.max(...calcularPedido(ctx.carrinho, ctx.dados, ctx.negocio).linhas.map((linha) => linha.antecedencia_horas));
-  const explicacao = prazo > 0 && `Este pedido precisa de ${prazo} horas de antecedência.`;
-  return tela('dia', lista(juntar(aviso, explicacao, 'Para qual dia?'), dias.map((dia) => [`dia:${dia}`, nomeDoDia(dia, ctx.agora)])));
+  const prazo = Math.max(...contaDe(ctx).linhas.map((linha) => linha.antecedencia_horas));
+  return tela('dia', lista(
+    juntar(
+      aviso,
+      prazo > 0 && `Este pedido precisa de ${prazo} horas de antecedência.`,
+      'Para quando? Escolha o dia ou escreva dia e hora de uma vez. Exemplo: amanhã 17h30',
+    ),
+    dias.map((dia) => [`dia:${dia}`, nomeDoDia(dia, ctx.agora)]),
+  ));
 }
 
 function perguntarHora(ctx, dia, aviso) {
-  const minimo = primeiroMomento(ctx.negocio, calcularPedido(ctx.carrinho, ctx.dados, ctx.negocio).linhas, ctx.agora);
-  const horas = /^\d{4}-\d{2}-\d{2}$/.test(dia) ? horariosDoDia(ctx.negocio, dia, minimo) : [];
-  if (horas.length === 0) return proximaPergunta(ctx, juntar(aviso, dia && 'Esse dia não tem mais horário.'));
+  const horas = /^\d{4}-\d{2}-\d{2}$/.test(dia) ? horariosDoDia(ctx.negocio, dia, prazoMinimo(ctx)) : [];
+  if (horas.length === 0) return perguntarDia(ctx, juntar(aviso, 'Nesse dia não temos horário para este pedido.'));
   ctx.carrinho.dia = dia;
   return tela('hora', listaPaginada(
     juntar(aviso, `${nomeDoDia(dia, ctx.agora)}: qual horário? Escolha na lista ou digite, por exemplo, ${horas[0].slice(11)}.`),
@@ -287,26 +345,45 @@ function perguntarHora(ctx, dia, aviso) {
   ));
 }
 
+// Cliente disse só a hora: o primeiro dia em que ela serve (ou hoje, para
+// explicar por que não serve)
+function primeiroDiaCom(ctx, hora) {
+  const minimo = prazoMinimo(ctx);
+  const dias = diasDisponiveis(ctx.negocio, minimo);
+  return dias.find((dia) => !problemaDoHorario(ctx.negocio, `${dia}T${hora}`, minimo)) ?? ctx.agora.slice(0, 10);
+}
+
 function ondeEntregar({ entrega, bairro, endereco }) {
   return entrega === 'entrega' ? [endereco, bairro].filter(Boolean).join(' - ') : null;
 }
 
-function telaResumo(ctx, aviso) {
+function telaResumo(ctx, quando, aviso) {
   const { carrinho, agora } = ctx;
-  const { linhas, subtotal, taxa, total } = calcularPedido(carrinho, ctx.dados, ctx.negocio);
+  const { linhas, subtotal, taxa, total } = contaDe(ctx);
   const entrega = carrinho.entrega === 'entrega';
-  const resumo = juntar(
-    aviso,
-    `*Resumo do pedido*\n${textoDosItens(linhas)}`,
-    entrega ? `Subtotal: ${dinheiro(subtotal)}\nTaxa de entrega: ${dinheiro(taxa)}\n*Total: ${dinheiro(total)}*` : `*Total: ${dinheiro(total)}*`,
-    [
-      `Nome: ${carrinho.nome}`,
-      entrega ? `Entregar em: ${ondeEntregar(carrinho)}` : 'Retirar na loja',
-      `Quando: ${nomeDoDia(carrinho.quando, agora)}, às ${carrinho.quando.slice(11)}`,
-    ].join('\n'),
+  const conteudo = comItens(
+    linhas,
+    juntar(aviso, '*Resumo do pedido*'),
+    juntar(
+      entrega
+        ? `Subtotal: ${dinheiro(subtotal)}\nTaxa de entrega: ${dinheiro(taxa)}\n*Total: ${dinheiro(total)}*`
+        : `*Total: ${dinheiro(total)}*`,
+      [
+        `Nome: ${nomeDoCliente(ctx)}`,
+        entrega ? `Entregar em: ${ondeEntregar(carrinho)}` : 'Retirar na loja',
+        `Quando: ${nomeDoDia(quando, agora)}, às ${quando.slice(11)}${carrinho.quando ? '' : ' (o mais cedo possível)'}`,
+      ].join('\n'),
+      // Ensina a mudar escrevendo aqui mesmo, sem gastar outra pergunta
+      (!carrinho.quando || !carrinho.entrega) && `Quer ${carrinho.entrega ? 'outro horário' : 'entrega ou outro horário'}? Escreva aqui mesmo. Exemplo: ${exemploDeDados(ctx)}`,
+    ),
   );
-  // O total vai no botão: se o preço mudar antes do clique, o cliente vê de novo
-  return tela('resumo', texto(resumo), botoes('Está tudo certo?', [[`confirmar:${total}`, 'Confirmar'], ['alterar', 'Alterar'], ['limpar', 'Cancelar']]));
+  // O botão leva o que o cliente viu. Se algo mudar antes do clique, ele vê de novo.
+  const confirmar = `confirmar:${total}:${carrinho.entrega ?? 'retirada'}:${quando}`;
+  // Se ele ainda não disse como quer receber, a retirada é só uma sugestão,
+  // e o botão diz isso com todas as letras.
+  return tela('resumo', botoes(conteudo, carrinho.entrega
+    ? [[confirmar, 'Confirmar'], ['alterar', 'Alterar'], ['limpar', 'Cancelar']]
+    : [[confirmar, 'Confirmar retirada'], ['entrega:entrega', 'Quero entrega'], ['alterar', 'Alterar']]));
 }
 
 const TELAS = {
@@ -333,13 +410,22 @@ const TELAS = {
       item.nome,
       [dinheiro(Math.round(item.preco * 100)), item.descricao].filter(Boolean).join(' · '),
     ]);
-    return tela('itens', listaPaginada(`${argumento}: escolha um item.`, opcoes, ctx.pagina, (p) => `cat:${p}:${argumento}`, ['cats:1', 'Voltar às categorias']));
+    // Exemplo com itens de verdade, para o cliente aprender a pedir tudo junto
+    const exemplo = dados.slice(0, 2).map(({ nome }, i) => `${[10, 2][i]} ${nome.toLowerCase()}`).join(', ');
+    return tela('itens', listaPaginada(
+      `${argumento}: escolha um item ou escreva vários de uma vez, até de outras categorias. Exemplo: ${exemplo}`,
+      opcoes,
+      ctx.pagina,
+      (p) => `cat:${p}:${argumento}`,
+      ['cats:1', 'Voltar às categorias'],
+    ));
   },
 
-  item(ctx) {
+  // O detalhe já vem com os botões de quantidade
+  item(ctx, aviso) {
     const item = produtoDe(ctx);
     if (!item) return menuPrincipal(ctx, 'Não encontrei esse item. Escolha uma opção:');
-    const conteudo = [
+    const detalhe = [
       `*${item.nome}*`,
       `${dinheiro(Math.round(item.preco * 100))} / ${item.unidade}`,
       item.descricao,
@@ -347,14 +433,21 @@ const TELAS = {
       item.antecedencia_horas > 0 && `Encomendar com ${item.antecedencia_horas} horas de antecedência.`,
       !item.disponivel && 'Indisponível no momento.',
     ].filter(Boolean).join('\n');
-    const opcoes = [[`cat:1:${item.categoria}`, 'Voltar'], ['menu', 'Menu principal']];
-    if (item.disponivel) opcoes.unshift([`add:${item.id}`, 'Adicionar']);
-    return tela('item', botoes(conteudo, opcoes));
+    if (!item.disponivel) return tela('item', botoes(detalhe, [[`cat:1:${item.categoria}`, 'Voltar'], ['menu', 'Menu principal']]));
+    ctx.carrinho.pendente = item.id;
+    return tela('quantidade', botoes(
+      juntar(aviso, detalhe, 'Quantos? Toque ou digite o número. Para voltar, escreva *menu*.'),
+      [1, 2, 3].map((n) => [`qtd:${n}:${item.id}`, String(n)]),
+    ));
   },
 
   duvidas(ctx) {
-    if (ctx.dados.length === 0) return menuPrincipal(ctx, 'Ainda não temos respostas prontas. Posso ajudar com outra coisa?');
-    const opcoes = ctx.dados.map(({ pergunta_curta }) => [`duvida:${pergunta_curta}`, pergunta_curta]);
+    const { dados } = ctx;
+    if (dados.length === 0) return menuPrincipal(ctx, 'Ainda não temos respostas prontas. Posso ajudar com outra coisa?');
+    // Cabendo, todas as respostas vão juntas: uma mensagem em vez de duas
+    const todas = dados.map(({ pergunta_curta, resposta }) => `*${pergunta_curta}*\n${resposta}`).join('\n\n');
+    if (todas.length <= LIMITE.textoComOpcoes) return tela('duvidas', botoes(todas, [['menu', 'Menu principal'], ['atendente', 'Falar com atendente']]));
+    const opcoes = dados.map(({ pergunta_curta }) => [`duvida:${pergunta_curta}`, pergunta_curta]);
     return tela('duvidas', listaPaginada('Qual é a sua dúvida?', opcoes, ctx.pagina, (p) => `duvidas:${p}`, ['menu', 'Menu principal']));
   },
 
@@ -376,28 +469,39 @@ const TELAS = {
 
   carrinho: (ctx) => telaCarrinho(ctx),
 
-  pedir_quantidade(ctx) {
+  adicionar(ctx) {
     const item = produtoDe(ctx);
-    if (!item?.disponivel) return semProduto(ctx);
-    ctx.carrinho.pendente = item.id;
-    return perguntarQuantidade(item);
+    if (!item?.disponivel) return menuPrincipal(ctx, 'Esse item não está disponível agora. Escolha uma opção:');
+    const quantidade = lerQuantidade(ctx.valor);
+    const problema = quantidade ? colocarNoCarrinho(ctx, item, quantidade) : QUANTIDADE_INVALIDA;
+    if (!problema) return telaCarrinho(ctx, `Adicionado: ${quantidade}x ${item.nome}.`);
+    // Carrinho cheio: outra quantidade não resolve, então mostra o carrinho
+    const cheio = quantidade && !ctx.carrinho.itens.some(({ id }) => id === item.id);
+    return cheio ? telaCarrinho(ctx, problema) : TELAS.item(ctx, problema);
   },
 
-  adicionar(ctx) {
-    const { carrinho } = ctx;
-    const item = produtoDe(ctx);
-    if (!item?.disponivel) return semProduto(ctx);
-    const quantidade = lerQuantidade(ctx.valor);
-    carrinho.itens ??= [];
-    const existente = carrinho.itens.find(({ id }) => id === item.id);
-    if (!quantidade || (existente?.qtd ?? 0) + quantidade > 999) {
-      carrinho.pendente = item.id;
-      return perguntarQuantidade(item, QUANTIDADE_INVALIDA + (existente ? ` Você já tem ${existente.qtd} no carrinho.` : ''));
+  // "10 pão de queijo, 2 baguete"
+  adicionar_varios(ctx) {
+    const adicionados = [];
+    const avisos = [];
+    for (const { qtd, nome } of lerItens(ctx.valor)) {
+      const escrito = `"${cortar(nome, 30)}"`;
+      const achados = procurarItem(nome, ctx.dados);
+      if (achados.length === 0) {
+        avisos.push(`Não encontrei ${escrito}.`);
+      } else if (achados.length > 1) {
+        avisos.push(`${escrito} pode ser: ${achados.slice(0, 4).map((item) => item.nome).join(', ')}. Escreva o nome completo.`);
+      } else {
+        const problema = colocarNoCarrinho(ctx, achados[0], qtd);
+        if (problema) avisos.push(`${achados[0].nome}: ${problema}`);
+        else adicionados.push(`${qtd}x ${achados[0].nome}`);
+      }
     }
-    if (existente) existente.qtd += quantidade;
-    else if (carrinho.itens.length >= MAXIMO_DE_ITENS) return telaCarrinho(ctx, `O carrinho aceita até ${MAXIMO_DE_ITENS} itens diferentes.`);
-    else carrinho.itens.push({ id: item.id, qtd: quantidade });
-    return telaCarrinho(ctx, `Adicionado: ${quantidade}x ${item.nome}.`);
+    const aviso = juntar(
+      avisos.length > 0 && cortar(avisos.join('\n'), 300),
+      adicionados.length > 0 && cortar(`Adicionado: ${adicionados.join(', ')}.`, 200),
+    );
+    return ctx.carrinho.itens?.length > 0 ? telaCarrinho(ctx, aviso) : menuPrincipal(ctx, juntar(aviso, 'Escolha uma opção:'));
   },
 
   cancelar(ctx) {
@@ -408,13 +512,46 @@ const TELAS = {
 
   // ----- Fechamento do pedido -----
 
-  seguir: (ctx) => proximaPergunta(ctx, ctx.aviso),
+  seguir: (ctx) => proximaPergunta(ctx),
 
   responder_nome(ctx) {
-    const nome = ctx.valor.replace(/\s+/g, ' ');
-    if (!/\p{L}{2}/u.test(nome) || nome.length > 60) return proximaPergunta(ctx, 'Escreva só o seu nome, por favor.');
+    const nome = limparNome(ctx.valor);
+    if (!nome) return tela('nome', texto('Escreva só o seu nome, por favor.'));
     ctx.carrinho.nome = nome;
     return proximaPergunta(ctx);
+  },
+
+  // Um ou mais dados escritos de uma vez, em qualquer ordem
+  responder_dados(ctx) {
+    const { carrinho, negocio, agora } = ctx;
+    const perguntado = ctx.estado === 'dados';
+    const lido = lerDados(ctx.valor, negocio, agora, {
+      faltaNome: perguntado && !nomeDoCliente(ctx),
+      faltaEndereco: perguntado && carrinho.entrega === 'entrega' && !carrinho.endereco,
+    });
+    if (Object.keys(lido).length === 0) {
+      return ctx.estado === 'carrinho' ? telaCarrinho(ctx, 'Não entendi 😅') : proximaPergunta(ctx, 'Não entendi 😅');
+    }
+
+    const avisos = [];
+    carrinho.nome = limparNome(lido.nome) || carrinho.nome;
+    const entrega = lido.entrega ?? (lido.bairro || lido.endereco ? 'entrega' : undefined);
+    if (entrega && !tiposDeEntrega(ctx).includes(entrega)) {
+      avisos.push(entrega === 'entrega' ? 'Não fazemos entrega, só retirada na loja.' : 'Só trabalhamos com entrega.');
+    } else if (entrega) {
+      carrinho.entrega = entrega;
+    }
+    if (lido.bairro) carrinho.bairro = lido.bairro;
+    if (lido.endereco) {
+      if (lido.endereco.length >= 5 && lido.endereco.length <= 120) carrinho.endereco = lido.endereco;
+      else avisos.push('Preciso da rua e do número, em até 120 letras.');
+    }
+    if (lido.dia || lido.hora) {
+      carrinho.dia = lido.dia ?? carrinho.dia ?? primeiroDiaCom(ctx, lido.hora);
+      if (lido.hora) carrinho.quando = `${carrinho.dia}T${lido.hora}`;
+      else delete carrinho.quando;
+    }
+    return proximaPergunta(ctx, avisos.join(' '));
   },
 
   responder_entrega(ctx) {
@@ -422,45 +559,28 @@ const TELAS = {
     return proximaPergunta(ctx);
   },
 
-  responder_bairro(ctx) {
-    ctx.carrinho.entrega = 'entrega';
-    ctx.carrinho.bairro = ctx.valor; // idem
-    return proximaPergunta(ctx);
-  },
-
-  bairro_nao_atendido(ctx) {
-    const opcoes = [['bairros:1', 'Escolher bairro']];
-    if (ctx.negocio.entrega?.tipos?.includes('retirada')) opcoes.unshift(['entrega:retirada', 'Retirar na loja']);
-    return tela('bairro', botoes('Por enquanto só entregamos nos bairros da lista.', opcoes));
-  },
-
-  responder_endereco(ctx) {
-    const endereco = ctx.valor.replace(/\s+/g, ' ');
-    if (endereco.length < 5 || endereco.length > 200) return proximaPergunta(ctx, 'Preciso do endereço com rua e número.');
-    ctx.carrinho.endereco = endereco;
-    return proximaPergunta(ctx);
-  },
-
   responder_dia(ctx) {
+    const aviso = conferirCarrinho(ctx);
+    if (ctx.carrinho.itens.length === 0) return telaCarrinho(ctx, aviso);
     delete ctx.carrinho.quando;
-    return perguntarHora(ctx, ctx.valor);
+    return perguntarHora(ctx, ctx.valor, aviso);
   },
 
   responder_hora(ctx) {
-    const { carrinho, negocio, agora } = ctx;
+    const { carrinho, negocio } = ctx;
+    const aviso = conferirCarrinho(ctx);
+    if (carrinho.itens.length === 0) return telaCarrinho(ctx, aviso);
     const doBotao = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(ctx.valor);
-    const hora = !doBotao && lerHora(ctx.valor);
-    if (!doBotao && !hora) return perguntarHora(ctx, carrinho.dia ?? '', 'Não entendi esse horário.');
-    const quando = doBotao ? ctx.valor : `${carrinho.dia}T${hora}`;
-    const { linhas } = conferirCarrinho(ctx).conta;
-    const problema = problemaDoHorario(negocio, quando, primeiroMomento(negocio, linhas, agora));
-    if (problema) return perguntarHora(ctx, quando.slice(0, 10), problema);
+    const quando = doBotao ? ctx.valor : `${carrinho.dia}T${lerHora(ctx.valor)}`;
+    const problema = problemaDoHorario(negocio, quando, prazoMinimo(ctx));
+    if (problema) return perguntarHora(ctx, quando.slice(0, 10), juntar(aviso, problema));
+    carrinho.dia = quando.slice(0, 10);
     carrinho.quando = quando;
-    return proximaPergunta(ctx);
+    return proximaPergunta(ctx, aviso);
   },
 
   alterar(ctx) {
-    const { aviso } = conferirCarrinho(ctx);
+    const aviso = conferirCarrinho(ctx);
     if (ctx.carrinho.itens.length === 0) return telaCarrinho(ctx, aviso);
     return tela('resumo', lista(juntar(aviso, 'O que você quer alterar?'), [
       ['alterar_itens:1', 'Quantidades'],
@@ -468,14 +588,15 @@ const TELAS = {
       ['trocar:nome', 'Nome'],
       ['trocar:entrega', 'Entrega ou retirada'],
       ['trocar:quando', 'Dia e horário'],
+      ['limpar', 'Cancelar pedido'],
       ['finalizar', 'Voltar ao resumo'],
     ]));
   },
 
   alterar_itens(ctx) {
-    const { conta, aviso } = conferirCarrinho(ctx);
-    if (conta.linhas.length === 0) return telaCarrinho(ctx, aviso);
-    const opcoes = conta.linhas.map(({ id, nome, qtd, subtotal }) => [`mudar:${id}`, nome, `${qtd}x: ${dinheiro(subtotal)}`]);
+    const aviso = conferirCarrinho(ctx);
+    if (ctx.carrinho.itens.length === 0) return telaCarrinho(ctx, aviso);
+    const opcoes = contaDe(ctx).linhas.map(({ id, nome, qtd, subtotal }) => [`mudar:${id}`, nome, `${qtd}x: ${dinheiro(subtotal)}`]);
     return tela('carrinho', listaPaginada(juntar(aviso, 'Qual item?'), opcoes, ctx.pagina, (p) => `alterar_itens:${p}`, ['carrinho', 'Voltar ao carrinho']));
   },
 
@@ -502,43 +623,53 @@ const TELAS = {
   },
 
   trocar(ctx) {
-    const campos = { nome: ['nome'], entrega: ['entrega', 'bairro', 'endereco'], quando: ['quando', 'dia'] };
-    if (Object.hasOwn(campos, ctx.valor)) for (const campo of campos[ctx.valor]) delete ctx.carrinho[campo];
-    return proximaPergunta(ctx);
+    const aviso = conferirCarrinho(ctx);
+    if (ctx.carrinho.itens.length === 0) return telaCarrinho(ctx, aviso);
+    if (ctx.valor === 'nome') return tela('nome', texto(juntar(aviso, 'Qual nome coloco no pedido?')));
+    if (ctx.valor === 'quando') return perguntarDia(ctx, aviso);
+    if (ctx.valor === 'entrega') for (const campo of ['entrega', 'bairro', 'endereco']) delete ctx.carrinho[campo];
+    return proximaPergunta(ctx, aviso);
   },
 
   confirmar(ctx) {
-    const { carrinho, agora } = ctx;
-    const resumo = proximaPergunta(ctx); // refaz todas as conferências
-    if (resumo.estado !== 'resumo') return resumo;
-    const { linhas, taxa, total } = calcularPedido(carrinho, ctx.dados, ctx.negocio);
-    if (String(total) !== ctx.valor) return telaResumo(ctx, 'O valor do pedido mudou. Confira de novo, por favor.');
+    const { carrinho, negocio, agora } = ctx;
+    const [totalVisto, tipoVisto, ...resto] = ctx.valor.split(':');
+    const quando = resto.join(':');
+    const conferido = proximaPergunta(ctx); // refaz todas as conferências
+    if (conferido.estado !== 'resumo') return conferido;
+
+    const tipo = carrinho.entrega ?? 'retirada';
+    const { linhas, taxa, total } = contaDe(ctx);
+    const mudou = String(total) !== totalVisto || tipo !== tipoVisto || (carrinho.quando ?? quando) !== quando;
+    const problema = problemaDoHorario(negocio, quando, prazoMinimo(ctx));
+    if (mudou || problema) return proximaPergunta(ctx, problema || 'O pedido mudou. Confira de novo, por favor.');
 
     const fuso = agora.match(/(Z|[+-]\d{2}:\d{2})$/)[0];
     const solicitacao = {
       tipo: 'pedido',
       telefone: ctx.telefone,
-      nome: carrinho.nome,
+      nome: nomeDoCliente(ctx),
       itens_json: linhas.map(({ id, nome, unidade, qtd, preco, subtotal }) => ({ id, nome, unidade, quantidade: qtd, preco: preco / 100, subtotal: subtotal / 100 })),
       total: total / 100,
-      entrega_tipo: carrinho.entrega,
+      entrega_tipo: tipo,
       endereco: ondeEntregar(carrinho),
-      data_hora_desejada: `${carrinho.quando}:00${fuso}`,
+      data_hora_desejada: `${quando}:00${fuso}`,
       origem: 'basico',
       observacoes: taxa > 0 ? `Taxa de entrega: ${dinheiro(taxa)}` : null,
     };
     ctx.carrinho = {};
     return {
-      ...tela('menu', texto(juntar('Recebemos o seu pedido! Uma pessoa da equipe vai conferir, e já já confirmamos por aqui.', ctx.negocio.textos.despedida))),
+      ...tela('menu', texto(juntar('Recebemos o seu pedido! Uma pessoa da equipe vai conferir, e já já confirmamos por aqui.', negocio.textos.despedida))),
       solicitacao,
     };
   },
 };
 
-function montar({ telefone, sessao, agora }, { decisao, dados, negocio }) {
-  const ctx = { ...decisao, telefone, agora, negocio, dados, carrinho: carrinhoDaSessao(sessao, agora) };
-  const { estado, respostas, solicitacao = null } = TELAS[decisao.acao](ctx);
-  return { respostas, solicitacao, nova_sessao: { telefone, estado, carrinho: ctx.carrinho } };
+function montar({ telefone, mensagem, sessao, agora }, { decisao, dados, negocio }) {
+  const ctx = { ...decisao, telefone, nome_perfil: mensagem.nome_perfil, agora, negocio, dados, carrinho: carrinhoDaSessao(sessao, agora) };
+  const { estado, resposta, solicitacao = null } = TELAS[decisao.acao](ctx);
+  // "respostas" é uma lista por contrato, mas sai sempre com uma só (economia)
+  return { respostas: [resposta], solicitacao, nova_sessao: { telefone, estado, carrinho: ctx.carrinho } };
 }
 
 module.exports = { decidir, montar, LIMITE }; // @so-testes
