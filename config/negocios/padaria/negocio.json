@@ -24,17 +24,17 @@
     }
   },
   "menu_principal": [
-    { "acao": "ver_cardapio", "titulo": "Ver cardápio" },
+    { "acao": "ver_cardapio", "titulo": "Ver cardápio", "descricao": "Produtos e preços de hoje" },
     { "acao": "cardapio_completo", "titulo": "Ver cardápio completo" },
-    { "acao": "fazer_pedido", "titulo": "Fazer pedido" },
-    { "acao": "duvidas", "titulo": "Dúvidas" },
-    { "acao": "atendente", "titulo": "Falar com atendente" }
+    { "acao": "fazer_pedido", "titulo": "Fazer pedido", "descricao": "Para retirar na loja ou receber em casa" },
+    { "acao": "duvidas", "titulo": "Dúvidas", "descricao": "Horário, entrega, pagamento e endereço" },
+    { "acao": "atendente", "titulo": "Falar com atendente", "descricao": "Uma pessoa continua a conversa" }
   ],
   "cardapio_url": "",
   "textos": {
-    "boas_vindas": "Olá! Aqui é o atendimento automático da Padaria Pão Dourado 🥖 Como posso ajudar?",
-    "privacidade": "Usamos seu número e os dados que você enviar só para cuidar do seu atendimento.",
-    "fora_do_horario": "Agora estamos fechados, mas você já pode deixar uma encomenda para quando abrirmos.",
-    "despedida": "Obrigado pela preferência! Até logo."
+    "boas_vindas": "Aqui é o assistente virtual da *Padaria Pão Dourado* 🥖 Monte seu pedido por aqui e a nossa equipe confirma tudo com você.",
+    "privacidade": "🔒 Usamos seu número e seus dados só para este atendimento.",
+    "fora_do_horario": "🌙 Agora estamos fechados, mas pode deixar seu pedido: respondemos assim que abrirmos.",
+    "despedida": "Obrigado pela preferência! 🥖💛"
   }
 }

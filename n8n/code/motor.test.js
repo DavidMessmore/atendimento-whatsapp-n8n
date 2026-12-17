@@ -105,7 +105,7 @@ test('página que não existe mais cai na última', () => {
 
 test('detalhe do item já vem com os botões de quantidade', () => {
   const { resposta, nova_sessao } = conversar({ id_do_botao: 'item:PAO02' }, { dados: [pao] });
-  assert.match(resposta.texto, /^\*Pão de queijo\*\nR\$ 4,50 \/ un\nAssado na hora\nContém leite\n\nQuantos\?/);
+  assert.match(resposta.texto, /^\*Pão de queijo\*\nR\$ 4,50 \/ un\nAssado na hora\nℹ️ Contém leite\n\n\*Quantos você quer\?\*/);
   assert.deepEqual(resposta.botoes.map((b) => b.id), ['qtd:1:PAO02', 'qtd:2:PAO02', 'qtd:3:PAO02']);
   assert.equal(nova_sessao.estado, 'quantidade');
   const falta = conversar({ id_do_botao: 'item:PAO02' }, { dados: [{ ...pao, antecedencia_horas: 48, disponivel: false }] }).resposta;

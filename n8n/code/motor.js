@@ -175,7 +175,7 @@ function menuPrincipal(ctx, conteudo) {
     if (!Object.hasOwn(ACOES_DO_MENU, acao)) throw new Error(`negocio.json: ação desconhecida no menu_principal: "${acao}"`);
   }
 
-  const opcoes = entradas.map(({ acao, titulo }) => [ACOES_DO_MENU[acao], titulo]);
+  const opcoes = entradas.map(({ acao, titulo, descricao }) => [ACOES_DO_MENU[acao], titulo, descricao]);
   if (quantos > 0) opcoes.unshift(['carrinho', `Ver carrinho (${quantos})`]);
   return tela('menu', lista(conteudo, opcoes));
 }
@@ -223,12 +223,12 @@ function telaCarrinho(ctx, avisoInicial) {
   const aviso = juntar(avisoInicial, conferirCarrinho(ctx));
   delete ctx.carrinho.pendente;
   const { linhas, subtotal } = contaDe(ctx);
-  if (linhas.length === 0) return menuPrincipal(ctx, juntar(aviso, 'Seu carrinho está vazio. Escolha uma opção:'));
+  if (linhas.length === 0) return menuPrincipal(ctx, juntar(aviso, 'Seu carrinho está vazio por enquanto 🛒 Vamos escolher algo?'));
   return tela('carrinho', botoes(
     comItens(
       linhas,
-      juntar(aviso, '*Seu carrinho*'),
-      juntar(`Subtotal: ${dinheiro(subtotal)}`, `Toque em Finalizar ou já escreva como quer receber. Exemplo: ${exemploDeDados(ctx)}`),
+      juntar(aviso, '🛒 *Seu carrinho*'),
+      juntar(`Subtotal: ${dinheiro(subtotal)}`, `Toque em *Finalizar* ou já me diga como quer receber. Exemplo: ${exemploDeDados(ctx)}`),
     ),
     [['cats:1', 'Continuar comprando'], ['finalizar', 'Finalizar'], ['limpar', 'Limpar']],
   ));
@@ -293,9 +293,9 @@ function perguntarDados(ctx, faltam, aviso) {
   const pedidos = carrinho.quando ? faltam : [...faltam, 'dia e horário, se não for o mais cedo possível'];
   const conteudo = juntar(
     aviso,
-    `Para fechar, escreva numa mensagem só:\n${pedidos.map((pedido) => `• ${pedido}`).join('\n')}`,
+    `Falta pouco! 😊 Me mande numa mensagem só:\n${pedidos.map((pedido) => `• ${pedido}`).join('\n')}`,
     `Exemplo: ${exemploDeDados(ctx)}`,
-    fazEntrega && carrinho.entrega !== 'retirada' && taxas.length > 0 && `Entregamos em: ${taxas.join(', ')}.`,
+    fazEntrega && carrinho.entrega !== 'retirada' && taxas.length > 0 && `🛵 Entregamos em: ${taxas.join(', ')}.`,
   );
   const podeDesistir = carrinho.entrega === 'entrega' && tiposDeEntrega(ctx).includes('retirada');
   return tela('dados', podeDesistir ? botoes(conteudo, [['entrega:retirada', 'Retirar na loja']]) : texto(conteudo));
@@ -311,7 +311,7 @@ function perguntarDia(ctx, aviso) {
     juntar(
       aviso,
       prazo > 0 && `Este pedido precisa de ${prazo} horas de antecedência.`,
-      'Para quando? Escolha o dia ou escreva dia e hora de uma vez. Exemplo: amanhã 17h30',
+      '🕒 Para quando? Escolha o dia ou escreva dia e hora de uma vez. Exemplo: amanhã 17h30',
     ),
     dias.map((dia) => [`dia:${dia}`, nomeDoDia(dia, ctx.agora)]),
   ));
@@ -348,43 +348,48 @@ function telaResumo(ctx, quando, aviso) {
   const entrega = carrinho.entrega === 'entrega';
   const conteudo = comItens(
     linhas,
-    juntar(aviso, '*Resumo do pedido*'),
+    juntar(aviso, '📋 *Confira o seu pedido*'),
     juntar(
       entrega
         ? `Subtotal: ${dinheiro(subtotal)}\nTaxa de entrega: ${dinheiro(taxa)}\n*Total: ${dinheiro(total)}*`
         : `*Total: ${dinheiro(total)}*`,
       [
-        `Nome: ${nomeDoCliente(ctx)}`,
-        entrega ? `Entregar em: ${ondeEntregar(carrinho)}` : 'Retirar na loja',
-        `Quando: ${nomeDoDia(quando, agora)}, às ${quando.slice(11)}${carrinho.quando ? '' : ' (o mais cedo possível)'}`,
+        `👤 Nome: ${nomeDoCliente(ctx)}`,
+        entrega ? `🛵 Entregar em: ${ondeEntregar(carrinho)}` : '🏪 Retirar na loja',
+        `🕒 Quando: ${nomeDoDia(quando, agora)}, às ${quando.slice(11)}${carrinho.quando ? '' : ' (o mais cedo possível)'}`,
       ].join('\n'),
       // Ensina a mudar escrevendo aqui mesmo, sem gastar outra pergunta
+      'A equipe confere tudo e confirma com você antes de fechar.',
       (!carrinho.quando || !carrinho.entrega) && `Quer ${carrinho.entrega ? 'outro horário' : 'entrega ou outro horário'}? Escreva aqui mesmo. Exemplo: ${exemploDeDados(ctx)}`,
     ),
   );
+  // "Enviar", e não "Confirmar": isto é uma solicitação, quem confirma é a equipe.
   // O botão leva o que o cliente viu. Se algo mudar antes do clique, ele vê de novo.
   const confirmar = `confirmar:${total}:${carrinho.entrega ?? 'retirada'}:${quando}`;
   // Se ele ainda não disse como quer receber, a retirada é só uma sugestão,
   // e o botão diz isso com todas as letras.
   return tela('resumo', botoes(conteudo, carrinho.entrega
-    ? [[confirmar, 'Confirmar'], ['alterar', 'Alterar'], ['limpar', 'Cancelar']]
-    : [[confirmar, 'Confirmar retirada'], ['entrega:entrega', 'Quero entrega'], ['alterar', 'Alterar']]));
+    ? [[confirmar, 'Enviar pedido'], ['alterar', 'Alterar'], ['limpar', 'Cancelar']]
+    : [[confirmar, 'Enviar p/ retirada'], ['entrega:entrega', 'Quero entrega'], ['alterar', 'Alterar']]));
 }
 
 const TELAS = {
   boas_vindas(ctx) {
     const { boas_vindas, privacidade, fora_do_horario } = ctx.negocio.textos;
-    return menuPrincipal(ctx, juntar(boas_vindas, !estaAberto(ctx.negocio, ctx.agora) && fora_do_horario, privacidade));
+    const hora = Number(ctx.agora.slice(11, 13));
+    const saudacao = hora >= 5 && hora < 12 ? 'Bom dia' : hora >= 12 && hora < 18 ? 'Boa tarde' : 'Boa noite';
+    const [primeiroNome] = limparNome(ctx.nome_perfil).split(' ');
+    return menuPrincipal(ctx, juntar(`${[saudacao, primeiroNome].filter(Boolean).join(', ')}! 👋\n${boas_vindas}`, !estaAberto(ctx.negocio, ctx.agora) && fora_do_horario, privacidade));
   },
 
-  menu: (ctx) => menuPrincipal(ctx, 'Escolha uma opção:'),
+  menu: (ctx) => menuPrincipal(ctx, 'Como posso ajudar? 😊'),
 
-  nao_entendi: (ctx) => menuPrincipal(ctx, 'Não entendi 😅 Escolha uma opção:'),
+  nao_entendi: (ctx) => menuPrincipal(ctx, 'Não entendi essa 😅 Toque em *Ver opções* para escolher:'),
 
   categorias(ctx) {
     if (ctx.dados.length === 0) return menuPrincipal(ctx, 'Não temos itens disponíveis agora. Posso ajudar com outra coisa?');
     const opcoes = ctx.dados.map(({ categoria }) => [`cat:1:${categoria}`, categoria]);
-    return tela('categorias', listaPaginada('Escolha uma categoria:', opcoes, ctx.pagina, (p) => `cats:${p}`, ['menu', 'Menu principal']));
+    return tela('categorias', listaPaginada(`${ctx.negocio.emoji ?? ''} O que você procura hoje?`.trim(), opcoes, ctx.pagina, (p) => `cats:${p}`, ['menu', 'Menu principal']));
   },
 
   itens(ctx) {
@@ -398,7 +403,7 @@ const TELAS = {
     // Exemplo com itens de verdade, para o cliente aprender a pedir tudo junto
     const exemplo = dados.slice(0, 2).map(({ nome }, i) => `${[10, 2][i]} ${nome.toLowerCase()}`).join(', ');
     return tela('itens', listaPaginada(
-      `${argumento}: escolha um item ou escreva vários de uma vez, até de outras categorias. Exemplo: ${exemplo}`,
+      `*${argumento}*\nToque em um item para ver os detalhes.\n\n💡 Se já sabe o que quer, escreva tudo de uma vez, até de outras categorias. Exemplo: ${exemplo}`,
       opcoes,
       ctx.pagina,
       (p) => `cat:${p}:${argumento}`,
@@ -414,14 +419,14 @@ const TELAS = {
       `*${item.nome}*`,
       `${dinheiro(Math.round(item.preco * 100))} / ${item.unidade}`,
       item.descricao,
-      item.alergenicos_ou_obs,
-      item.antecedencia_horas > 0 && `Encomendar com ${item.antecedencia_horas} horas de antecedência.`,
-      !item.disponivel && 'Indisponível no momento.',
+      item.alergenicos_ou_obs && `ℹ️ ${item.alergenicos_ou_obs}`,
+      item.antecedencia_horas > 0 && `⏰ Encomendar com ${item.antecedencia_horas} horas de antecedência.`,
+      !item.disponivel && 'Indisponível no momento 😕',
     ].filter(Boolean).join('\n');
     if (!item.disponivel) return tela('item', botoes(detalhe, [[`cat:1:${item.categoria}`, 'Voltar'], ['menu', 'Menu principal']]));
     ctx.carrinho.pendente = item.id;
     return tela('quantidade', botoes(
-      juntar(aviso, detalhe, 'Quantos? Toque ou digite o número. Para voltar, escreva *menu*.'),
+      juntar(aviso, detalhe, '*Quantos você quer?* Toque ou digite o número. Para voltar, escreva *menu*.'),
       [1, 2, 3].map((n) => [`qtd:${n}:${item.id}`, String(n)]),
     ));
   },
@@ -459,7 +464,7 @@ const TELAS = {
     if (!item?.disponivel) return menuPrincipal(ctx, 'Esse item não está disponível agora. Escolha uma opção:');
     const quantidade = lerQuantidade(ctx.valor);
     const problema = quantidade ? colocarNoCarrinho(ctx, item, quantidade) : QUANTIDADE_INVALIDA;
-    if (!problema) return telaCarrinho(ctx, `Adicionado: ${quantidade}x ${item.nome}.`);
+    if (!problema) return telaCarrinho(ctx, `✅ Adicionado: ${quantidade}x ${item.nome}.`);
     // Carrinho cheio: outra quantidade não resolve, então mostra o carrinho
     const cheio = quantidade && !ctx.carrinho.itens.some(({ id }) => id === item.id);
     return cheio ? telaCarrinho(ctx, problema) : TELAS.item(ctx, problema);
@@ -484,7 +489,7 @@ const TELAS = {
     }
     const aviso = juntar(
       avisos.length > 0 && cortar(avisos.join('\n'), 300),
-      adicionados.length > 0 && cortar(`Adicionado: ${adicionados.join(', ')}.`, 200),
+      adicionados.length > 0 && cortar(`✅ Adicionado: ${adicionados.join(', ')}.`, 200),
     );
     return ctx.carrinho.itens?.length > 0 ? telaCarrinho(ctx, aviso) : menuPrincipal(ctx, juntar(aviso, 'Escolha uma opção:'));
   },
@@ -492,7 +497,7 @@ const TELAS = {
   cancelar(ctx) {
     const tinha = ctx.carrinho.itens?.length > 0;
     ctx.carrinho = {};
-    return menuPrincipal(ctx, tinha ? 'Pronto, limpei o carrinho. Posso ajudar com outra coisa?' : 'Escolha uma opção:');
+    return menuPrincipal(ctx, tinha ? 'Pronto, carrinho limpo! Posso ajudar com outra coisa? 😊' : 'Sem problemas! Como posso ajudar? 😊');
   },
 
   // ----- Fechamento do pedido -----
@@ -644,7 +649,7 @@ const TELAS = {
     };
     ctx.carrinho = {};
     return {
-      ...tela('menu', texto(juntar('Recebemos o seu pedido! Uma pessoa da equipe vai conferir, e já já confirmamos por aqui.', negocio.textos.despedida))),
+      ...tela('menu', texto(juntar('Recebemos o seu pedido! 🎉', 'Agora uma pessoa da equipe confere se está tudo disponível e te responde por aqui. *O pedido só vale depois dessa confirmação.*', negocio.textos.despedida))),
       solicitacao,
     };
   },

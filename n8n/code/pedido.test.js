@@ -102,9 +102,9 @@ roteiro('pedido completo com entrega', { maximo: 6 }, () => {
   assert.deepEqual(c.opcoes.map((o) => o.titulo), ['Continuar comprando', 'Finalizar', 'Limpar']);
   c.escrever('João Silva, entrega, centro, Rua Exemplo, 10, amanhã 17h30');
   assert.match(c.texto, /Subtotal: R\$ 63,00\nTaxa de entrega: R\$ 5,00\n\*Total: R\$ 68,00\*/);
-  assert.match(c.texto, /Nome: João Silva\nEntregar em: Rua Exemplo, 10 - Centro\nQuando: Amanhã \(17\/12\), às 17:30/);
+  assert.match(c.texto, /Nome: João Silva\n🛵 Entregar em: Rua Exemplo, 10 - Centro\n🕒 Quando: Amanhã \(17\/12\), às 17:30/);
   assert.equal(c.solicitacoes.length, 0, 'nada é gravado antes de confirmar');
-  c.clicar('Confirmar');
+  c.clicar('Enviar pedido');
   assert.match(c.texto, /Recebemos/);
   assert.deepEqual(c.solicitacoes, [{
     tipo: 'pedido', telefone: '5500900000001', nome: 'João Silva',
@@ -121,8 +121,8 @@ roteiro('pedido completo com entrega', { maximo: 6 }, () => {
 roteiro('retirada não cobra taxa nem pede endereço', { maximo: 7 }, () => {
   // Só com toques, sem escrever nada depois do "oi"
   const c = novoCliente().clicar('Ver cardápio', 'Pães', 'Pão de queijo', '2', 'Finalizar');
-  assert.match(c.texto, /Nome: Maria Teste\nRetirar na loja\nQuando: Hoje \(16\/12\), às 16:00 \(o mais cedo possível\)/);
-  const [pedido] = c.clicar('Confirmar retirada').solicitacoes;
+  assert.match(c.texto, /Nome: Maria Teste\n🏪 Retirar na loja\n🕒 Quando: Hoje \(16\/12\), às 16:00 \(o mais cedo possível\)/);
+  const [pedido] = c.clicar('Enviar p/ retirada').solicitacoes;
   assert.deepEqual([pedido.total, pedido.entrega_tipo, pedido.endereco, pedido.observacoes, pedido.data_hora_desejada], [9, 'retirada', null, null, '2026-12-16T16:00:00-03:00']);
 });
 
@@ -130,7 +130,7 @@ roteiro('entrega pedida por botão, 1 item', () => {
   const c = ateOResumo().clicar('Quero entrega');
   assert.match(c.texto, /• bairro\n• rua e número\n• dia e horário/);
   assert.match(c.texto, /Entregamos em: Centro \(R\$ 5,00\)/);
-  c.escrever('Centro, Rua Exemplo 10').clicar('Confirmar');
+  c.escrever('Centro, Rua Exemplo 10').clicar('Enviar pedido');
   assert.deepEqual([c.solicitacoes[0].total, c.solicitacoes[0].endereco], [50, 'Rua Exemplo 10 - Centro']);
 });
 
@@ -139,7 +139,7 @@ roteiro('entrega escrita direto no resumo, 1 item', { maximo: 8 }, () => {
   assert.match(c.texto, /Quer entrega ou outro horário\?.*Exemplo: entrega, Centro, Rua Exemplo 10, amanhã 17h/);
   c.escrever('entrega, Centro, Rua Exemplo 10');
   assert.match(c.texto, /Quer outro horário\?.*Exemplo: amanhã 17h$/);
-  assert.equal(c.clicar('Confirmar').solicitacoes[0].total, 50);
+  assert.equal(c.clicar('Enviar pedido').solicitacoes[0].total, 50);
 });
 
 roteiro('dúvida simples', { maximo: 2 }, () => {
@@ -164,7 +164,7 @@ roteiro('quantidade inválida pergunta de novo, sem mexer no carrinho', () => {
   const c = novoCliente().clicar('Ver cardápio', 'Pães', 'Pão de queijo');
   for (const texto of ['muitos', '0', '-1', '1000', '2,5', '']) {
     c.escrever(texto);
-    assert.match(c.texto, /número inteiro de 1 a 999[\s\S]*Quantos\?/);
+    assert.match(c.texto, /número inteiro de 1 a 999[\s\S]*\*Quantos você quer\?\*/);
     assert.equal(c.sessao.carrinho.itens, undefined);
   }
   assert.equal(c.escrever('7').sessao.carrinho.itens[0].qtd, 7);
@@ -196,7 +196,7 @@ roteiro('item ficou indisponível: sai do carrinho com aviso', () => {
   assert.match(c.texto, /indisponíveis/);
   assert.deepEqual(c.sessao.carrinho.itens, [{ id: 'SUCO', qtd: 1 }]);
   c.catalogo[1].disponivel = false;
-  assert.match(c.clicar('Confirmar retirada').texto, /carrinho está vazio/);
+  assert.match(c.clicar('Enviar p/ retirada').texto, /carrinho está vazio/);
 });
 
 roteiro('carrinho cheio: resumo com 20 itens cabe e o 21º é recusado', () => {
@@ -258,19 +258,19 @@ roteiro('só a hora: escolhe o primeiro dia em que ela serve', () => {
 roteiro('horário venceu entre o resumo e o confirmar: não grava', () => {
   const c = ateOResumo().escrever('hoje 17h');
   c.sessao.atualizado_em = c.agora = '2026-12-16T16:45:00.000-03:00';
-  assert.match(c.clicar('Confirmar retirada').texto, /cedo demais/);
+  assert.match(c.clicar('Enviar p/ retirada').texto, /cedo demais/);
   assert.equal(c.solicitacoes.length, 0);
 });
 
 roteiro('horário sugerido aguenta 15 minutos de leitura', () => {
   const c = ateOResumo();
   c.sessao.atualizado_em = c.agora = '2026-12-16T15:15:00.000-03:00';
-  assert.equal(c.clicar('Confirmar retirada').solicitacoes[0].data_hora_desejada, '2026-12-16T16:00:00-03:00');
+  assert.equal(c.clicar('Enviar p/ retirada').solicitacoes[0].data_hora_desejada, '2026-12-16T16:00:00-03:00');
   const lento = ateOResumo();
   lento.agora = '2026-12-16T15:29:00.000-03:00';
   lento.sessao.atualizado_em = lento.agora;
   lento.catalogo[0].antecedencia_horas = 2;
-  assert.match(lento.clicar('Confirmar retirada').texto, /cedo demais[\s\S]*às 18:00/);
+  assert.match(lento.clicar('Enviar p/ retirada').texto, /cedo demais[\s\S]*às 18:00/);
   assert.equal(lento.solicitacoes.length, 0);
 });
 
@@ -279,13 +279,13 @@ roteiro('horário sugerido aguenta 15 minutos de leitura', () => {
 roteiro('preço mudou antes do confirmar: mostra o novo total e não grava', () => {
   const c = ateOResumo();
   c.catalogo[0].preco = 5;
-  c.clicar('Confirmar retirada');
+  c.clicar('Enviar p/ retirada');
   assert.equal(c.solicitacoes.length, 0);
   assert.match(c.texto, /pedido mudou[\s\S]*R\$ 50,00/);
-  assert.equal(c.clicar('Confirmar retirada').solicitacoes[0].total, 50);
+  assert.equal(c.clicar('Enviar p/ retirada').solicitacoes[0].total, 50);
 });
 
-roteiro('botão "Confirmar retirada" antigo não vale depois de pedir entrega', () => {
+roteiro('botão "Enviar p/ retirada" antigo não vale depois de pedir entrega', () => {
   const c = ateOResumo();
   const antigo = c.opcoes[0].id;
   c.escrever('entrega, Centro, Rua Exemplo 10').id(antigo);
@@ -312,8 +312,8 @@ roteiro('nome e endereço inválidos', () => {
 
 roteiro('sem nome no perfil: uma pergunta só pede tudo', { maximo: 6 }, () => {
   const c = novoCliente({ perfil: undefined }).escrever('10 pão de queijo').clicar('Finalizar').escrever('Ana Souza, retirada, sexta 9h');
-  assert.match(c.texto, /Nome: Ana Souza\nRetirar na loja\nQuando: Sexta \(18\/12\), às 09:00/);
-  assert.equal(c.clicar('Confirmar').solicitacoes[0].nome, 'Ana Souza');
+  assert.match(c.texto, /Nome: Ana Souza\n🏪 Retirar na loja\n🕒 Quando: Sexta \(18\/12\), às 09:00/);
+  assert.equal(c.clicar('Enviar pedido').solicitacoes[0].nome, 'Ana Souza');
 });
 
 roteiro('no meio do pedido: menu guarda o carrinho, cancelar limpa', () => {
@@ -333,7 +333,7 @@ roteiro('sessão expirada: botão de finalizar antigo avisa que o carrinho está
 roteiro('negócio que só entrega ou só retira não pergunta', () => {
   const so = (tipos) => ateOResumo({ negocio: { ...padaria, entrega: { ...padaria.entrega, tipos } } });
   const retirada = so(['retirada']);
-  assert.deepEqual(retirada.opcoes.map((o) => o.titulo), ['Confirmar', 'Alterar', 'Cancelar']);
+  assert.deepEqual(retirada.opcoes.map((o) => o.titulo), ['Enviar pedido', 'Alterar', 'Cancelar']);
   assert.match(retirada.escrever('entrega, Centro, Rua A 1').texto, /Não fazemos entrega[\s\S]*Retirar na loja/);
   assert.equal(so(['entrega']).sessao.estado, 'dados');
 });
