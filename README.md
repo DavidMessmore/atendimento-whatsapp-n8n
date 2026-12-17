@@ -2,7 +2,7 @@
 
 Bot de atendimento por menus para pequenos negócios, feito com n8n e Postgres. **Não usa IA.** Para atender outro negócio, trocam-se a configuração e os dados, não os workflows.
 
-> Em construção: **Fases 0 (Base) e 1 (Motor + simulador)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
+> Em construção: **Fases 0 (Base), 1 (Motor + simulador) e 2 (Carrinho e pedido)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
 
 ## Como ligar (Windows)
 
@@ -22,7 +22,13 @@ Abra <http://localhost:5680>. Na primeira vez o n8n pede para criar uma conta de
 
 ## Como testar o atendimento
 
-Abra <http://localhost:5680/webhook/simulador> no Chrome ou no Edge: é uma tela de chat que faz o papel do WhatsApp.
+Abra <http://localhost:5680/webhook/simulador> no Chrome ou no Edge: é uma tela de chat que faz o papel do WhatsApp. Ao confirmar um pedido, ela mostra o número da solicitação gravada.
+
+Para ver os pedidos no banco:
+
+```powershell
+docker exec atendimento-whatsapp-postgres-1 psql -U atendimento -d app -c "select id, nome, total, data_hora_desejada, status from solicitacoes order by id desc"
+```
 
 Para testar o código do motor (precisa do Node.js): `node --test n8n/code/*.test.js`
 
@@ -33,13 +39,22 @@ Para desligar, sem perder dados: `.\scripts\parar.ps1`
 ```
 simulador ──► atender-mensagem ──► motor-menu ──► dados.* ──► Postgres
              (sessão do cliente)  (o que responder)  (catálogo, dúvidas)
+                    │
+                    └──► dados.salvar_solicitacao ──► Postgres (só ao confirmar)
 ```
 
 - **`atender-mensagem`** é o caminho comum: na Fase 4, o WhatsApp entra por ele também.
 - **`motor-menu`** decide o que o cliente quer, busca só os dados necessários e monta a resposta.
 - **`dados.*`** são os únicos que sabem de onde vem o catálogo (`DATA_SOURCE`).
 
-A lógica fica em `n8n/code/motor.js`, e o `n8n-import.ps1` copia esse arquivo para dentro dos nós. **Edite o arquivo, não o nó.**
+A lógica fica em `n8n/code/`: `motor.js` tem as telas e `calculos.js` tem as contas. O `n8n-import.ps1` copia os dois para dentro dos nós. **Edite o arquivo, não o nó.**
+
+## Regras do pedido
+
+- O carrinho guarda só o item e a quantidade. Preço, taxa e total são calculados na hora com o catálogo atual. Se algo mudar antes do "Confirmar", o cliente vê o resumo de novo.
+- O horário respeita a maior `antecedencia_horas` do carrinho, o funcionamento e os feriados. Sem encomenda, vale `entrega.preparo_minutos`.
+- O pedido nasce como `aguardando_confirmacao`: quem confirma é uma pessoa.
+- 30 minutos sem mensagem e a sessão expira, com o carrinho junto.
 
 ## O que é cada peça
 

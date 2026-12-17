@@ -1,6 +1,6 @@
 {
   "id": "dadosBuscarItem1",
-  "name": "dados.buscar_item",
+  "name": "dados.buscar_itens",
   "nodes": [
     {
       "id": "no-1",
@@ -15,8 +15,8 @@
         "workflowInputs": {
           "values": [
             {
-              "name": "id",
-              "type": "string"
+              "name": "ids",
+              "type": "array"
             }
           ]
         }
@@ -66,9 +66,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT coalesce(json_agg(linha), '[]') AS dados\nFROM (\n  SELECT *\n  FROM catalogo\n  WHERE id = $1\n) AS linha;",
+        "query": "SELECT coalesce(json_agg(linha), '[]') AS dados\nFROM (\n  SELECT *\n  FROM catalogo\n  WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))\n) AS linha;",
         "options": {
-          "queryReplacement": "={{ [$json.id] }}"
+          "queryReplacement": "={{ [JSON.stringify($json.ids)] }}"
         }
       },
       "credentials": {
@@ -101,7 +101,7 @@
         -340
       ],
       "parameters": {
-        "content": "## dados.buscar_item\nUm item pelo id, mesmo que esteja indisponível.\n\nDevolve sempre **um** item: `{ dados: [...] }`. Quem chama não precisa saber se veio do Postgres ou de uma planilha.",
+        "content": "## dados.buscar_itens\nUm ou mais itens pelos ids, mesmo os indisponíveis. O carrinho usa para ter sempre o preço de agora.\n\nDevolve sempre **um** item: `{ dados: [...] }`. Quem chama não precisa saber se veio do Postgres ou de uma planilha.",
         "width": 620,
         "height": 190
       }

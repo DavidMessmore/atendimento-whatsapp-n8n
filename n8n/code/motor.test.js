@@ -1,10 +1,10 @@
 // Rodar: node --test n8n/code/
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { decidir, montar, normalizar, cortar, dinheiro, paginar, LIMITE } = require('./motor.js');
+const { decidir, montar, LIMITE } = require('./motor.js');
 const padaria = require('../../config/negocios/padaria/negocio.json');
 
-const AGORA = '2026-12-16T15:00:00Z';
+const AGORA = '2026-12-16T15:00:00.000-03:00'; // quarta-feira, padaria aberta
 const haMinutos = (min) => new Date(new Date(AGORA) - min * 60000).toISOString();
 const sessaoAtiva = { estado: 'menu', carrinho: {}, atualizado_em: haMinutos(5) };
 
@@ -28,13 +28,19 @@ test('primeira mensagem: boas-vindas, privacidade e menu', () => {
   assert.deepEqual(nova_sessao, { telefone: '5500000000001', estado: 'menu', carrinho: {} });
 });
 
+test('fora do horário, as boas-vindas avisam', () => {
+  assert.ok(!conversar({ texto: 'oi' }, { sessao: null }).resposta.texto.includes('fechados'));
+  const fechada = { ...padaria, horario_funcionamento: {} };
+  assert.ok(conversar({ texto: 'oi' }, { sessao: null, negocio: fechada }).resposta.texto.includes(padaria.textos.fora_do_horario));
+});
+
 test('ids do menu não se repetem (o WhatsApp recusa ids iguais)', () => {
   const ids = conversar({ texto: 'menu' }).resposta.opcoes.map((o) => o.id);
   assert.equal(new Set(ids).size, ids.length);
 });
 
 test('sessão expira em 30 minutos e perde o carrinho', () => {
-  const carrinho = { PAO02: 2 };
+  const carrinho = { itens: [{ id: 'PAO02', qtd: 2 }] };
   const viva = conversar({ texto: 'menu' }, { sessao: { carrinho, atualizado_em: haMinutos(29) } });
   assert.equal(viva.decisao.acao, 'menu');
   assert.deepEqual(viva.nova_sessao.carrinho, carrinho);
@@ -45,7 +51,7 @@ test('sessão expira em 30 minutos e perde o carrinho', () => {
 
 test('palavras-chave ignoram acento, maiúscula e espaço', () => {
   assert.equal(conversar({ texto: ' MENU ' }).decisao.acao, 'menu');
-  assert.equal(conversar({ texto: 'Cancelar' }).decisao.acao, 'menu');
+  assert.equal(conversar({ texto: 'Cancelar' }).decisao.acao, 'cancelar');
   assert.equal(conversar({ texto: 'atendente' }, { sessao: null }).decisao.acao, 'atendente');
 });
 
@@ -93,16 +99,18 @@ test('paginação: todos os itens aparecem uma vez e a lista nunca passa de 10',
 });
 
 test('página que não existe mais cai na última', () => {
-  assert.deepEqual(paginar(varios(10), 99), { itens: varios(10).slice(8), proxima: null });
+  const { opcoes } = conversar({ id_do_botao: 'cat:99:Pães' }, { dados: varios(10) }).resposta;
+  assert.deepEqual(opcoes.map((o) => o.id), ['item:P9', 'item:P10', 'cats:1']);
 });
 
 test('detalhe do item', () => {
   const { resposta } = conversar({ id_do_botao: 'item:PAO02' }, { dados: [pao] });
   assert.equal(resposta.texto, '*Pão de queijo*\nR$ 4,50 / un\nAssado na hora\nContém leite');
-  assert.deepEqual(resposta.botoes.map((b) => b.id), ['cat:1:Pães', 'menu']);
-  const encomenda = conversar({ id_do_botao: 'item:X' }, { dados: [{ ...pao, antecedencia_horas: 48, disponivel: false }] });
+  assert.deepEqual(resposta.botoes.map((b) => b.id), ['add:PAO02', 'cat:1:Pães', 'menu']);
+  const encomenda = conversar({ id_do_botao: 'item:PAO02' }, { dados: [{ ...pao, antecedencia_horas: 48, disponivel: false }] });
   assert.match(encomenda.resposta.texto, /48 horas de antecedência/);
   assert.match(encomenda.resposta.texto, /Indisponível/);
+  assert.ok(!encomenda.resposta.botoes.some((b) => b.titulo === 'Adicionar'));
 });
 
 test('sem dados: avisa e volta ao menu, sem quebrar', () => {
@@ -137,11 +145,4 @@ test('textos longos são cortados no limite do WhatsApp', () => {
   const [opcao] = conversar({ id_do_botao: 'cat:1:Pães' }, { dados }).resposta.opcoes;
   assert.equal(Array.from(opcao.titulo).length, 24);
   assert.equal(Array.from(opcao.descricao).length, 72);
-});
-
-test('ajudantes', () => {
-  assert.equal(dinheiro(0.9), 'R$ 0,90');
-  assert.equal(dinheiro(1234567.5), 'R$ 1.234.567,50');
-  assert.equal(normalizar(null), '');
-  assert.equal(cortar('😅😅😅', 2), '😅…');
 });

@@ -16,6 +16,7 @@
   "feriados": ["2026-12-25", "2027-01-01"],
   "entrega": {
     "tipos": ["retirada", "entrega"],
+    "preparo_minutos": 30,
     "taxa_por_bairro": {
       "Centro": 5.0,
       "Jardim das Flores": 7.0,

@@ -18,7 +18,7 @@ function embutir(texto, pastaCodigo) {
     const codigo = fs
       .readFileSync(path.join(pastaCodigo, arquivo), 'utf8')
       .replace(/\r\n/g, '\n')
-      .split('// @so-testes')[0]
+      .replace(/^.*\/\/ @so-testes$\n?/gm, '') // linhas de require/exports
       .trimEnd();
     return `${marca} @arquivo ${arquivo}${resto}\n${codigo}\n${marca} @fim`;
   });
