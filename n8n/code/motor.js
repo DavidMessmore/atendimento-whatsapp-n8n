@@ -141,9 +141,6 @@ function lerTexto(estado, escrito, carrinho) {
   return { acao: 'nao_entendi' };
 }
 
-// Telas que mostram o menu principal, que já traz as categorias
-const COM_CATEGORIAS = ['boas_vindas', 'menu', 'nao_entendi', 'cancelar'];
-
 function decidir({ mensagem, sessao, agora }) {
   const carrinho = carrinhoDaSessao(sessao, agora);
   let decisao;
@@ -157,7 +154,6 @@ function decidir({ mensagem, sessao, agora }) {
     else if (palavra) decisao = lerId(palavra);
     else decisao = lerTexto(sessao.estado, String(mensagem.texto ?? '').trim(), carrinho);
   }
-  if (COM_CATEGORIAS.includes(decisao.acao)) decisao.consulta = 'listar_categorias';
   if (decisao.consulta) return { ...decisao, ids: [] };
 
   // Nas telas de carrinho, busca os itens dele (e o produto em questão) para
@@ -179,18 +175,7 @@ function menuPrincipal(ctx, conteudo) {
     if (!Object.hasOwn(ACOES_DO_MENU, acao)) throw new Error(`negocio.json: ação desconhecida no menu_principal: "${acao}"`);
   }
 
-  // Se couber, as categorias entram no lugar de "Ver cardápio" e "Fazer
-  // pedido": o cliente chega aos itens com uma mensagem a menos.
-  const ehCompra = ({ acao }) => acao === 'ver_cardapio' || acao === 'fazer_pedido';
-  const compras = entradas.filter(ehCompra);
-  const categorias = ctx.consulta === 'listar_categorias' ? ctx.dados.map(({ categoria }) => [`cat:1:${categoria}`, categoria]) : [];
-  const total = entradas.length - compras.length + categorias.length + (quantos > 0 ? 1 : 0);
-  const juntas = categorias.length > 0 && total <= LIMITE.opcoes;
-
-  const opcoes = entradas.flatMap((entrada) => {
-    if (juntas && ehCompra(entrada)) return entrada === compras[0] ? categorias : [];
-    return [[ACOES_DO_MENU[entrada.acao], entrada.titulo]];
-  });
+  const opcoes = entradas.map(({ acao, titulo }) => [ACOES_DO_MENU[acao], titulo]);
   if (quantos > 0) opcoes.unshift(['carrinho', `Ver carrinho (${quantos})`]);
   return tela('menu', lista(conteudo, opcoes));
 }

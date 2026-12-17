@@ -91,13 +91,13 @@ function conferirLimites(respostas) {
   for (const o of opcoes) assert.ok(Array.from(o.titulo).length <= (r.tipo === 'botoes' ? LIMITE.tituloBotao : LIMITE.tituloOpcao));
 }
 
-const ateOCarrinho = (opcoes) => novoCliente(opcoes).clicar('Pães', 'Pão de queijo').escrever('10');
+const ateOCarrinho = (opcoes) => novoCliente(opcoes).clicar('Ver cardápio', 'Pães', 'Pão de queijo').escrever('10');
 const ateOResumo = (opcoes) => ateOCarrinho(opcoes).clicar('Finalizar');
 
 // ---------- Economia ----------
 
 roteiro('pedido completo com entrega', { maximo: 6 }, () => {
-  const c = novoCliente().clicar('Pães').escrever('10 pães de queijo, 2 sucos de laranja');
+  const c = novoCliente().clicar('Ver cardápio', 'Pães').escrever('10 pães de queijo, 2 sucos de laranja');
   assert.match(c.texto, /10x Pão de queijo: R\$ 45,00\n2x Suco de laranja: R\$ 18,00/);
   assert.deepEqual(c.opcoes.map((o) => o.titulo), ['Continuar comprando', 'Finalizar', 'Limpar']);
   c.escrever('João Silva, entrega, centro, Rua Exemplo, 10, amanhã 17h30');
@@ -118,9 +118,9 @@ roteiro('pedido completo com entrega', { maximo: 6 }, () => {
   assert.deepEqual(c.sessao.carrinho, {}, 'dados pessoais saem da sessão');
 });
 
-roteiro('retirada não cobra taxa nem pede endereço', { maximo: 6 }, () => {
+roteiro('retirada não cobra taxa nem pede endereço', { maximo: 7 }, () => {
   // Só com toques, sem escrever nada depois do "oi"
-  const c = novoCliente().clicar('Pães', 'Pão de queijo', '2', 'Finalizar');
+  const c = novoCliente().clicar('Ver cardápio', 'Pães', 'Pão de queijo', '2', 'Finalizar');
   assert.match(c.texto, /Nome: Maria Teste\nRetirar na loja\nQuando: Hoje \(16\/12\), às 16:00 \(o mais cedo possível\)/);
   const [pedido] = c.clicar('Confirmar retirada').solicitacoes;
   assert.deepEqual([pedido.total, pedido.entrega_tipo, pedido.endereco, pedido.observacoes, pedido.data_hora_desejada], [9, 'retirada', null, null, '2026-12-16T16:00:00-03:00']);
@@ -134,7 +134,7 @@ roteiro('entrega pedida por botão, 1 item', () => {
   assert.deepEqual([c.solicitacoes[0].total, c.solicitacoes[0].endereco], [50, 'Rua Exemplo 10 - Centro']);
 });
 
-roteiro('entrega escrita direto no resumo, 1 item', { maximo: 7 }, () => {
+roteiro('entrega escrita direto no resumo, 1 item', { maximo: 8 }, () => {
   const c = ateOResumo();
   assert.match(c.texto, /Quer entrega ou outro horário\?.*Exemplo: entrega, Centro, Rua Exemplo 10, amanhã 17h/);
   c.escrever('entrega, Centro, Rua Exemplo 10');
@@ -161,7 +161,7 @@ roteiro('adicionar o mesmo item soma', () => {
 });
 
 roteiro('quantidade inválida pergunta de novo, sem mexer no carrinho', () => {
-  const c = novoCliente().clicar('Pães', 'Pão de queijo');
+  const c = novoCliente().clicar('Ver cardápio', 'Pães', 'Pão de queijo');
   for (const texto of ['muitos', '0', '-1', '1000', '2,5', '']) {
     c.escrever(texto);
     assert.match(c.texto, /número inteiro de 1 a 999[\s\S]*Quantos\?/);

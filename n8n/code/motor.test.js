@@ -113,11 +113,10 @@ test('detalhe do item já vem com os botões de quantidade', () => {
   assert.deepEqual(falta.botoes.map((b) => b.id), ['cat:1:Pães', 'menu']);
 });
 
-test('menu principal já traz as categorias, se couberem em 10 opções', () => {
-  const menu = (total) => conversar({ texto: 'oi' }, { sessao: null, dados: Array.from({ length: total }, (_, i) => ({ categoria: `C${i}` })) }).resposta.opcoes.map((o) => o.titulo);
-  assert.deepEqual(menu(2), ['C0', 'C1', 'Dúvidas', 'Falar com atendente']);
-  assert.equal(menu(8).length, 10);
-  assert.deepEqual(menu(9), ['Ver cardápio', 'Fazer pedido', 'Dúvidas', 'Falar com atendente']);
+test('menu principal é curto: as categorias só aparecem depois do clique', () => {
+  const { decisao, resposta } = conversar({ texto: 'oi' }, { sessao: null });
+  assert.equal(decisao.consulta, 'nenhuma');
+  assert.deepEqual(resposta.opcoes.map((o) => o.titulo), ['Ver cardápio', 'Fazer pedido', 'Dúvidas', 'Falar com atendente']);
 });
 
 test('sem dados: avisa e volta ao menu, sem quebrar', () => {

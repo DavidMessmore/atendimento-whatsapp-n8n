@@ -130,8 +130,8 @@ Status: `aguardando_confirmacao → confirmada → concluida`, ou `recusada` / `
 Usar **mensagens interativas** da Cloud API: **botões de resposta** (até 3 por mensagem) e **listas** (até 10 opções por lista). **Conferir os limites atuais na documentação da Meta**, inclusive o tamanho máximo dos títulos. Quando uma categoria tiver mais itens que o limite, paginar ("Ver mais").
 
 Fluxo do modo **pedido**:
-1. Qualquer mensagem → boas-vindas + **menu principal** (lista), já com as **categorias** dentro quando tudo cabe em 10 opções; se não couber, *Ver cardápio/catálogo · Fazer pedido · Dúvidas · Falar com atendente*.
-2. Categoria → lista de **itens** (nome + preço). O cliente também pode escrever vários de uma vez: `10 pão de queijo, 2 baguete` (comparação simples de nomes, sem IA).
+1. Qualquer mensagem → boas-vindas + **menu principal** (lista): *Ver cardápio/catálogo · Fazer pedido · Dúvidas · Falar com atendente*. O menu é curto de propósito: as categorias **não** aparecem na primeira tela (decisão do autor, mesmo custando 1 mensagem a mais).
+2. Cardápio → lista de **categorias** → lista de **itens** (nome + preço). O cliente também pode escrever vários de uma vez: `10 pão de queijo, 2 baguete` (comparação simples de nomes, sem IA).
 3. Item → detalhe **com os botões de quantidade** (1, 2, 3 ou o cliente digita um número).
 4. Carrinho na mesma mensagem dos botões *Continuar comprando · Finalizar · Limpar*. Dali o cliente já pode escrever os dados de uma vez: `entrega, Centro, Rua Exemplo 10, amanhã 17h30`.
 5. Finalizar → **resumo calculado por código** (itens, total, taxa), com o nome do perfil do WhatsApp e, se o cliente não disse nada, a sugestão de retirada no horário mais cedo (respeitando `antecedencia_horas` e o horário de funcionamento). Se faltar algum dado, **uma** pergunta pede tudo junto.
@@ -191,7 +191,7 @@ Outros:
 | g | **Contador de custo:** registrar no Postgres cada mensagem enviada (número, data, categoria `servico`/`template`) e calcular o uso do mês por número do negócio. | **5** (resumo diário) |
 | h | **Só API oficial** (WhatsApp Cloud API). Nada de conectores não oficiais. | todas |
 
-**Medido na Fase 2 (mensagens do bot, da saudação à confirmação):** 2 itens com entrega, escrevendo os dados: 5 · 1 item com retirada, só com toques: 6 · dúvida simples: 2. **Passam da meta:** entrega escrita só no resumo: 7 · entrega pedida pelo botão: 8 · cada item a mais escolhido por toques: +4 (por isso o bot ensina a escrever vários de uma vez).
+**Medido na Fase 2 (mensagens do bot, da saudação à confirmação):** 2 itens com entrega, escrevendo os dados: 6 · dúvida simples: 2. **Passam da meta:** 1 item com retirada, só com toques: 7 (aceito pelo autor em troca do menu curto) · entrega escrita só no resumo: 8 · entrega pedida pelo botão: 9 · cada item a mais escolhido por toques: +4 (por isso o bot ensina a escrever vários de uma vez).
 
 **Detalhes da regra g:**
 - Configs: `META_FRANQUIA_GRATIS=1000`, `META_PRECO_MSG_SERVICO=0.035`, `META_PRECO_TEMPLATE=0.035`, `META_ORCAMENTO_MENSAL` (opcional).
