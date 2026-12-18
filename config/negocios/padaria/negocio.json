@@ -2,7 +2,6 @@
   "nome": "Padaria Pão Dourado",
   "ramo": "padaria",
   "emoji": "🥖",
-  "responsaveis": ["5500000000000"],
   "avisos": { "emails": ["equipe@exemplo.com.br"] },
   "modos": ["pedido"],
   "horario_funcionamento": {

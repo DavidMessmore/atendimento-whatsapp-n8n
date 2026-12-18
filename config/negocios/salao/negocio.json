@@ -2,7 +2,6 @@
   "nome": "Salão Bela Flor",
   "ramo": "salao",
   "emoji": "💇",
-  "responsaveis": ["5500000000000"],
   "avisos": { "emails": ["equipe@exemplo.com.br"] },
   "modos": ["agendamento"],
   "agendamento": { "antecedencia_minutos": 120 },

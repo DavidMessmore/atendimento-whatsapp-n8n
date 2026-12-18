@@ -21,7 +21,7 @@ Um **molde reutilizável** de atendimento no WhatsApp para pequenos negócios, q
 
 O bot **não fecha a venda sozinho**. Ele organiza tudo e gera uma **solicitação** (pedido, reserva ou agendamento) com status **"aguardando confirmação"**, que é enviada para **uma pessoa** do negócio confirmar. Isso vale para os dois planos.
 
-Entregas para o portfólio: roda 100% local, com 3 negócios de exemplo prontos (padaria, restaurante, loja de cosméticos).
+Entregas para o portfólio: roda 100% local, com 3 negócios de exemplo prontos (padaria, restaurante, salão).
 
 ---
 
@@ -93,7 +93,7 @@ Tudo que é "do negócio" fica aqui, e **trocar de cliente = trocar esta pasta +
 - itens do **menu principal** e a ordem;
 - **`cardapio_url` (opcional):** link do cardápio online que o negócio **já tem** (site próprio, Anota AI, Goomer, iFood etc.). Se estiver preenchido, o menu ganha a opção *Ver cardápio completo*, que só envia esse link. Não criar gerador de cardápio (fica no roadmap).
 
-Entregar 3 perfis de exemplo, **fictícios**: `padaria` (pedido + encomenda), `restaurante` (pedido + reserva), `cosmeticos` (pedido). Opcional: `salao` (agendamento).
+Entregar 3 perfis de exemplo, **fictícios**: `padaria` (pedido + encomenda), `restaurante` (pedido + reserva) e `salao` (agendamento).
 
 ---
 
@@ -217,7 +217,7 @@ Roteiro de leitura: [docs/COMO-FUNCIONA.md](../COMO-FUNCIONA.md).
 | a | **Uma mensagem por turno do bot.** Nunca enviar várias seguidas quando uma resolve. O texto vai no corpo da mensagem interativa (botões/lista), não separado. | 1 e 2 (feito) |
 | b | **Fluxo enxuto**, juntando etapas: o item já vem com os botões de quantidade; carrinho e *Continuar / Finalizar / Limpar* na mesma mensagem; nome + retirada/entrega na mesma pergunta quando der; erro de digitação corrigido na mesma mensagem que repete a pergunta. | 1 e 2 (feito) |
 | c | **Nada de enchimento** ("um momento...", "processando...", "ok!"). | todas |
-| d | Se o perfil tiver `cardapio_url`, *Ver cardápio* manda o link (1 mensagem) em vez de navegar por listas. | **7** (perfis) |
+| d | Se o perfil tiver `cardapio_url`, *Ver cardápio* manda o link (1 mensagem) em vez de navegar por listas. *(Como ficou: é a ação `cardapio_completo` do menu; o autor escolhe entre ela e `ver_cardapio`.)* | **7** |
 | e | **Meta:** pedido completo, do início à confirmação, em **no máximo 6 mensagens do bot**. Dúvida simples: 1 ou 2. | 1 e 2 (feito) |
 | f | **Avisos ao responsável:** ele provavelmente está fora da janela de 24 h, o que exigiria template pago. Config `AVISOS_CANAL` = `whatsapp_template` \| `email` \| `telegram` (padrão `email`, grátis), também para o resumo diário. Se for WhatsApp, usar template de utilidade aprovado e documentar como criar na Meta. | **5** (responsável) |
 | g | **Contador de custo:** registrar no Postgres cada mensagem enviada (número, data, categoria `servico`/`template`) e calcular o uso do mês por número do negócio. | **5** (resumo diário) |
@@ -274,7 +274,7 @@ Documentar em `docs/IMPLANTACAO.md`:
 | **4. WhatsApp real** | túnel + Cloud API (número de teste da Meta) + botões e listas | usar pelo celular |
 | **5. Responsável** | avisos com Aceitar/Recusar pelo `AVISOS_CANAL` (8.1 f), modo atendente, `#bot`, resumo diário com contador de custo (8.1 g) | aceitar um pedido pelo simulador e pelo link do e-mail *(feito: e-mail e Meta simulados)* |
 | **6. Reserva/agendamento** | perfil `restaurante` (reserva) e `salao` (agendamento) | reservar uma mesa *(feito)* |
-| **7. Perfil cosméticos + roteiros** | 3º perfil + *Ver cardápio* pelo link (8.1 d) + `testar-roteiros.ps1` com os 3 perfis | rodar o placar |
+| **7. Blocos** | `modos` liga e desliga cada bloco de verdade + `docs/PERSONALIZAR.md` *(trocada em 18/12/2026, decisão do autor: sem perfil de cosméticos e sem gerador de perfil; canais extras e pagamento dependem de cada cliente)* | ligar e desligar blocos no simulador *(feito)* |
 | **8. Implantação** | perfil `prod` (Caddy) + `docs/IMPLANTACAO.md` | revisão do passo a passo |
 | **9. Portfólio** | README (inglês e português) com o comparativo dos planos, diagrama, licença MIT, nada pessoal | revisão final |
 

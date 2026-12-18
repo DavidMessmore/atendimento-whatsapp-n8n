@@ -31,6 +31,14 @@ const ACOES_DO_MENU = {
   agendar: 'agendar',
 };
 
+// "modos", no negocio.json, é o interruptor de cada bloco: desligado, ele some
+// do menu e o bot não entende mais os botões e textos dele
+const MODO_DA_ACAO = { fazer_pedido: 'pedido', reservar: 'reserva', agendar: 'agendamento' };
+const ligado = (negocio, modo) => (negocio.modos ?? []).includes(modo);
+
+// O que funciona mesmo sem o modo "pedido" (além da reserva e do agendamento)
+const ACOES_SEM_PEDIDO = ['boas_vindas', 'menu', 'nao_entendi', 'categorias', 'itens', 'item', 'duvidas', 'duvida', 'link', 'atendente', 'cancelar'];
+
 const PALAVRAS_CHAVE = new Map([['menu', 'menu'], ['cancelar', 'cancelar'], ['atendente', 'atendente']]);
 
 // ---------- Tipos de resposta ----------
@@ -156,7 +164,7 @@ function lerTexto(estado, escrito, carrinho) {
   return { acao: 'nao_entendi' };
 }
 
-function decidir({ mensagem, sessao, agora }) {
+function decidir({ mensagem, sessao, agora, negocio }) {
   const carrinho = carrinhoDaSessao(sessao, agora);
   let decisao;
   // Uma pessoa está atendendo: o bot fica quieto, a não ser que o cliente
@@ -172,6 +180,9 @@ function decidir({ mensagem, sessao, agora }) {
     else if (palavra === 'cancelar') decisao = { acao: 'cancelar' };
     else if (palavra) decisao = lerId(palavra);
     else decisao = lerTexto(sessao.estado, String(mensagem.texto ?? '').trim(), carrinho);
+  }
+  if (!ligado(negocio, 'pedido') && !decisao.acao.startsWith('reserva_') && !ACOES_SEM_PEDIDO.includes(decisao.acao)) {
+    decisao = { acao: 'nao_entendi' };
   }
   // Reserva e agendamento sempre olham a agenda e as vagas de agora
   if (decisao.acao.startsWith('reserva_')) return { ...decisao, consulta: 'horarios_livres', ids: [] };
@@ -191,7 +202,11 @@ function decidir({ mensagem, sessao, agora }) {
 function menuPrincipal(ctx, conteudo) {
   const { negocio, carrinho } = ctx;
   const quantos = carrinho.itens?.length ?? 0;
-  const entradas = negocio.menu_principal.filter(({ acao }) => acao !== 'cardapio_completo' || negocio.cardapio_url);
+  const entradas = negocio.menu_principal.filter(({ acao }) => (
+    (acao !== 'cardapio_completo' || negocio.cardapio_url)
+    && (!MODO_DA_ACAO[acao] || ligado(negocio, MODO_DA_ACAO[acao]))
+  ));
+  if (entradas.length === 0) throw new Error('negocio.json: o menu_principal ficou sem nenhuma opção. Confira "menu_principal" e "modos".');
   for (const { acao } of entradas) {
     if (!Object.hasOwn(ACOES_DO_MENU, acao)) throw new Error(`negocio.json: ação desconhecida no menu_principal: "${acao}"`);
   }
@@ -429,13 +444,17 @@ function opcoesDaAgenda(ctx) {
   };
 }
 
+// Com a reserva ligada, o serviço dela ("Mesa") mora na mesma agenda, mas não se agenda
+const servicosParaAgendar = (ctx) => servicosDaAgenda(ctx.dados)
+  .filter((servico) => !ligado(ctx.negocio, 'reserva') || !mesmoNome(servico, configDe(ctx, 'reserva').servico));
+
 const livresNoDia = (ctx, dia) => horariosDaAgenda(ctx.dados, { ...opcoesDaAgenda(ctx), dia });
 
 // Igual ao proximaPergunta do pedido: pergunta o que falta ou mostra o resumo
 function proximaDaReserva(ctx, aviso) {
   const r = ctx.carrinho.reserva;
   if (!r) return menuPrincipal(ctx, juntar(aviso, 'Como posso ajudar? 😊'));
-  const servicos = servicosDaAgenda(ctx.dados);
+  const servicos = r.tipo === 'reserva' ? servicosDaAgenda(ctx.dados) : servicosParaAgendar(ctx);
   if (r.tipo === 'reserva') {
     r.servico = configDe(ctx, 'reserva').servico;
     if (!r.pessoas) return perguntarPessoas(ctx, aviso);
@@ -474,7 +493,7 @@ function perguntarPessoas(ctx, aviso) {
 }
 
 function perguntarServico(ctx, aviso) {
-  const servicos = servicosDaAgenda(ctx.dados);
+  const servicos = servicosParaAgendar(ctx);
   if (servicos.length === 0) {
     delete ctx.carrinho.reserva;
     return menuPrincipal(ctx, juntar(aviso, 'Não temos horários abertos agora. Fale com um atendente, por favor.'));
@@ -559,12 +578,12 @@ function lerTextoDaReserva(ctx) {
   // Nome do serviço no começo (o mais comprido que combinar)
   if (r.tipo === 'agendamento' && (estado === 'r_servico' || !r.servico)) {
     const simples = normalizar(resto);
-    const achado = servicosDaAgenda(ctx.dados)
+    const achado = servicosParaAgendar(ctx)
       .filter((servico) => new RegExp(`^${normalizar(servico).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s,;.]|$)`).test(simples))
       .sort((a, b) => b.length - a.length)[0];
     const parecido = achado ?? (() => {
       const [primeiro] = resto.split(/[,;\n]/);
-      const achados = procurarItem(primeiro, servicosDaAgenda(ctx.dados).map((servico) => ({ nome: servico })));
+      const achados = procurarItem(primeiro, servicosParaAgendar(ctx).map((servico) => ({ nome: servico })));
       return achados.length === 1 ? achados[0].nome : null;
     })();
     if (parecido) {
@@ -598,7 +617,7 @@ function lerTextoDaReserva(ctx) {
 
 const TELAS_DA_RESERVA = {
   reserva_comecar(ctx) {
-    if (!(ctx.negocio.modos ?? []).includes(ctx.valor)) return TELAS.nao_entendi(ctx);
+    if (!ligado(ctx.negocio, ctx.valor)) return TELAS.nao_entendi(ctx);
     ctx.carrinho.reserva = { tipo: ctx.valor };
     return proximaDaReserva(ctx);
   },
@@ -622,7 +641,7 @@ const TELAS_DA_RESERVA = {
   reserva_servico(ctx) {
     const r = ctx.carrinho.reserva;
     if (r?.tipo !== 'agendamento') return proximaDaReserva(ctx);
-    const servico = servicosDaAgenda(ctx.dados).find((nome) => mesmoNome(nome, ctx.valor));
+    const servico = servicosParaAgendar(ctx).find((nome) => mesmoNome(nome, ctx.valor));
     if (!servico) return perguntarServico(ctx, 'Esse serviço não está mais na agenda.');
     r.servico = servico;
     return proximaDaReserva(ctx);
@@ -727,7 +746,7 @@ const TELAS = {
     // Exemplo com itens de verdade, para o cliente aprender a pedir tudo junto
     const exemplo = dados.slice(0, 2).map(({ nome }, i) => `${[10, 2][i]} ${nome.toLowerCase()}`).join(', ');
     return tela('itens', listaPaginada(
-      `*${argumento}*\nToque em um item para ver os detalhes.\n\n💡 Se já sabe o que quer, escreva tudo de uma vez, até de outras categorias. Exemplo: ${exemplo}`,
+      !ligado(ctx.negocio, 'pedido') ? `*${argumento}*\nToque em um item para ver os detalhes.` : `*${argumento}*\nToque em um item para ver os detalhes.\n\n💡 Se já sabe o que quer, escreva tudo de uma vez, até de outras categorias. Exemplo: ${exemplo}`,
       opcoes,
       ctx.pagina,
       (p) => `cat:${p}:${argumento}`,
@@ -747,7 +766,7 @@ const TELAS = {
       item.antecedencia_horas > 0 && `⏰ Encomendar com ${item.antecedencia_horas} horas de antecedência.`,
       !item.disponivel && 'Indisponível no momento 😕',
     ].filter(Boolean).join('\n');
-    if (!item.disponivel) return tela('item', botoes(detalhe, [[`cat:1:${item.categoria}`, 'Voltar'], ['menu', 'Menu principal']]));
+    if (!item.disponivel || !ligado(ctx.negocio, 'pedido')) return tela('item', botoes(detalhe, [[`cat:1:${item.categoria}`, 'Voltar'], ['menu', 'Menu principal']]));
     ctx.carrinho.pendente = item.id;
     return tela('quantidade', botoes(
       juntar(aviso, detalhe, '*Quantos você quer?* Toque ou digite o número. Para voltar, escreva *menu*.'),

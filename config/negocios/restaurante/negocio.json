@@ -2,7 +2,6 @@
   "nome": "Cantina Bom Sabor",
   "ramo": "restaurante",
   "emoji": "🍝",
-  "responsaveis": ["5500000000000"],
   "avisos": { "emails": ["equipe@exemplo.com.br"] },
   "modos": ["pedido", "reserva"],
   "reserva": { "servico": "Mesa", "max_pessoas": 12, "antecedencia_minutos": 120 },

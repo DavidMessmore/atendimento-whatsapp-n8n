@@ -2,7 +2,7 @@
 
 Bot de atendimento por menus para pequenos negócios, feito com n8n e Postgres. **Não usa IA.** Para atender outro negócio, trocam-se a configuração e os dados, não os workflows.
 
-> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido), 3 (Google Sheets), 4 (WhatsApp), 5 (Avisos à equipe) e 6 (Reserva e agendamento)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
+> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido), 3 (Google Sheets), 4 (WhatsApp), 5 (Avisos à equipe), 6 (Reserva e agendamento) e 7 (Blocos que ligam e desligam)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
 
 ## Como ligar (Windows)
 
@@ -37,6 +37,8 @@ Para testar o código do motor (precisa do Node.js): `node --test --test-reporte
 Para desligar, sem perder dados: `.\scripts\parar.ps1`
 
 ## Trocar de negócio
+
+Para ligar e desligar blocos e montar o bot de um cliente novo, veja [docs/PERSONALIZAR.md](docs/PERSONALIZAR.md).
 
 Há três exemplos prontos, todos fictícios. Os workflows são os mesmos; só mudam a configuração e os dados:
 
@@ -252,10 +254,10 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 - `disponivel` é `sim` ou `não`. `antecedencia_horas` é o prazo mínimo da encomenda.
 - `ordem` vale para o catálogo inteiro: a categoria que aparece primeiro é a que tem o menor número.
 - No `negocio.json`, `menu_principal` aceita as ações `ver_cardapio`, `cardapio_completo` (só aparece com `cardapio_url` preenchido), `fazer_pedido`, `reservar`, `agendar`, `duvidas` e `atendente`. O título é livre, com até 24 letras.
-- `modos` liga o que o negócio faz: `pedido`, `reserva`, `agendamento`. A ação `reservar` precisa do modo `reserva`, e `agendar`, do modo `agendamento`.
+- `modos` é o interruptor de cada bloco: `pedido`, `reserva`, `agendamento`. Desligado, o bloco some do menu e o bot não aceita mais os botões e textos dele.
 - `reserva` aceita `servico` (o nome usado na agenda, padrão `Mesa`), `max_pessoas` e `antecedencia_minutos`. `agendamento` aceita `antecedencia_minutos`.
 - Na `agenda`, `dia_semana` vai de 0 (domingo) a 6 (sábado). Na planilha do Google também vale o nome do dia.
-- No `negocio.json`, `responsaveis` leva DDI + DDD + número, só dígitos. Dia fechado é uma lista vazia: `[]`.
+- No `negocio.json`, dia fechado é uma lista vazia: `[]`.
 - `avisos.emails` é a lista de e-mails da equipe que recebe os avisos.
 - Perfis e dados de clientes reais são ignorados pelo Git de propósito.
 

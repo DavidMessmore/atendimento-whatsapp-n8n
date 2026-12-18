@@ -11,7 +11,7 @@ const sessaoAtiva = { estado: 'menu', carrinho: {}, atualizado_em: haMinutos(5) 
 // Faz os dois passos, como o n8n. "dados" é o que a consulta devolveria.
 function conversar(mensagem, { dados = [], sessao = sessaoAtiva, negocio = padaria } = {}) {
   const entrada = { telefone: '5500000000001', mensagem, sessao, agora: AGORA };
-  const decisao = decidir(entrada);
+  const decisao = decidir({ ...entrada, negocio });
   const saida = montar(entrada, { decisao, dados, negocio });
   return { decisao, ...saida, resposta: saida.respostas[0] };
 }

@@ -59,7 +59,8 @@ function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padari
     ocupadas: [], // vagas já pedidas: [{ servico, quando, vagas }]
     enviar(mensagem) {
       const entrada = { telefone: '5500900000001', mensagem: { nome_perfil: perfil, canal, ...mensagem }, sessao: cliente.sessao, agora: cliente.agora };
-      const decisao = decidir(entrada);
+      const decisao = decidir({ ...entrada, negocio: cliente.negocio });
+      cliente.consulta = decisao.consulta;
       const dados = {
         buscar_itens: cliente.catalogo.filter((i) => decisao.ids.includes(i.id)),
         listar_itens: cliente.catalogo.filter((i) => i.disponivel),
@@ -499,4 +500,58 @@ roteiro('agendamento com muitos serviços: "Ver mais" mostra o resto', () => {
   assert.deepEqual(titulos(c), ['Serviço 9', 'Serviço 10', 'Serviço 11', 'Serviço 12', 'Menu principal']);
   c.clicar('Serviço 12');
   assert.match(c.texto, /Serviço 12: para qual dia/);
+});
+
+// ---------- Blocos ligados e desligados ("modos" do negocio.json) ----------
+
+roteiro('blocos: só dúvidas e atendente, sem pedido', () => {
+  const c = novoCliente({ negocio: { ...padaria, modos: [], menu_principal: padaria.menu_principal.filter(({ acao }) => ['duvidas', 'atendente'].includes(acao)) } });
+  c.escrever('oi');
+  assert.deepEqual(titulos(c), ['Dúvidas', 'Falar com atendente']);
+  c.escrever('2 pão de queijo');
+  assert.match(c.texto, /Não entendi/);
+  assert.equal(c.consulta, 'nenhuma'); // nem procura o catálogo, que pode não existir
+  c.id('qtd:2:PAO'); // botão antigo, de quando o pedido estava ligado
+  assert.match(c.texto, /Não entendi/);
+  c.escrever('menu').clicar('Dúvidas');
+  assert.match(c.texto, /Das 6h às 20h/);
+});
+
+roteiro('blocos: cardápio só para consultar', () => {
+  const c = novoCliente({ negocio: { ...padaria, modos: [] } });
+  c.escrever('oi');
+  assert.deepEqual(titulos(c), ['Ver cardápio', 'Dúvidas', 'Falar com atendente']);
+  c.clicar('Ver cardápio', 'Pães');
+  assert.doesNotMatch(c.texto, /escreva tudo de uma vez/);
+  c.clicar('Pão de queijo');
+  assert.match(c.texto, /R\$ 4,50/);
+  assert.deepEqual(titulos(c), ['Voltar', 'Menu principal']);
+});
+
+roteiro('blocos: modo desligado some do menu, mesmo escrito nele', () => {
+  const c = novoCliente({ negocio: { ...restaurante, modos: ['pedido'] }, agenda: agendaDe('restaurante') });
+  c.escrever('oi');
+  assert.ok(!titulos(c).includes('Reservar mesa') && titulos(c).includes('Pedir para viagem'));
+  c.id('reservar');
+  assert.match(c.texto, /Não entendi/);
+});
+
+roteiro('blocos: tudo ligado ao mesmo tempo', () => {
+  const negocio = { ...restaurante, modos: ['pedido', 'reserva', 'agendamento'], agendamento: salao.agendamento, menu_principal: [...restaurante.menu_principal, salao.menu_principal[0]] };
+  const c = novoCliente({ negocio, agenda: [...agendaDe('restaurante'), ...agendaDe('salao')] });
+  c.escrever('oi');
+  assert.equal(c.opcoes.length, 6);
+  c.clicar('Agendar horário');
+  assert.ok(titulos(c).includes('Manicure') && !titulos(c).includes('Mesa'));
+  c.escrever('menu').clicar('Reservar mesa');
+  assert.ok(titulos(c).includes('4 pessoas'));
+  c.escrever('menu', '2 pão de queijo');
+  assert.match(c.texto, /Seu carrinho/);
+});
+
+test('menu sem nenhuma opção: o erro diz onde arrumar', () => {
+  const negocio = { ...padaria, modos: [], menu_principal: [{ acao: 'fazer_pedido', titulo: 'Pedir' }] };
+  const entrada = { telefone: '5500900000001', mensagem: { texto: 'oi' }, sessao: null, agora: '2026-12-16T15:00:00.000-03:00' };
+  const decisao = decidir({ ...entrada, negocio });
+  assert.throws(() => montar(entrada, { decisao, dados: [], negocio }), /sem nenhuma opção/);
 });
