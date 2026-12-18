@@ -138,6 +138,8 @@ Memória de chat em Postgres por telefone, com as **últimas 6 mensagens** (conf
 
 ## 7. Workflows do n8n (novos ou alterados)
 
+**Atenção (18/12/2026):** o Plano Básico foi simplificado para 6 workflows. Onde se lê `motor-menu`, é o `atender-mensagem`, e o **roteador** entra nele (assim vale também para o simulador); as ferramentas usam o workflow `dados`; `resumo-diario` agora é uma parte do `equipe`.
+
 1. **`whatsapp-entrada`** (alterado): depois das checagens do básico, um **roteador** decide: botão/lista/palavra-chave → `motor-menu`; texto livre → `agente`, se a IA estiver ligada e dentro dos limites; senão → `motor-menu`.
 2. **`agente`** (sub-workflow): agente + memória + ferramentas + registro de uso. Chamado também pelo **simulador**.
 3. **`ingestao-conhecimento`**: manual, por perfil.

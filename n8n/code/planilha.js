@@ -141,7 +141,7 @@ function lerAgenda(linhas) {
   });
 }
 
-// As mesmas consultas que os workflows dados.* fazem no Postgres
+// As mesmas consultas que o workflow "dados" faz no Postgres
 const consultas = {
   listar_categorias(linhas) {
     const { dados, avisos } = lerCatalogo(linhas);

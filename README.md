@@ -65,21 +65,23 @@ Cada cliente conecta a própria conta do WhatsApp, o próprio e-mail e a própri
 
 ## Como uma mensagem anda pelos workflows
 
+São 6 workflows. O passo a passo para estudar está em [docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md).
+
 ```
-simulador ──► atender-mensagem ──► motor-menu ──► dados.* ──► Postgres OU planilha
-             (sessão do cliente)  (o que responder)  (catálogo, dúvidas)
-                    │
-                    ├──► dados.salvar_solicitacao ──► Postgres (só ao confirmar) + cópia na planilha
-                    └──► avisar-pedido ──► avisar-equipe ──► e-mail OU webhook (Slack...)
+whatsapp-entrada ─┐                       ┌─► dados  ──► Postgres OU planilha
+                  ├─► atender-mensagem ───┤
+simulador ────────┘                       └─► enviar ──► e-mail OU webhook (Slack...)
                                                  │
-equipe clica no link ──► responsavel ──► enviar-ao-cliente ──► WhatsApp OU tela do simulador
+                        a equipe clica no link   ▼
+                                              equipe ──► enviar ──► WhatsApp OU simulador
 ```
 
-- **`atender-mensagem`** é o caminho comum do simulador e do WhatsApp.
-- **`whatsapp-entrada`** recebe os avisos da Meta e confere a assinatura. **`whatsapp-responder`** cuida de cada mensagem: ignora repetidas, respeita o limite do dia e envia a resposta.
-- **`motor-menu`** decide o que o cliente quer, busca só os dados necessários e monta a resposta.
-- **`dados.*`** são os únicos que sabem de onde vem o catálogo (`DATA_SOURCE`).
-- **`responsavel`** é a página de Aceitar/Recusar e o painel. **`resumo-diario`** manda o resumo do dia com o custo do WhatsApp.
+- **`whatsapp-entrada`** confere a assinatura da Meta, ignora mensagens repetidas e respeita o limite do dia.
+- **`simulador`** é uma tela de chat para testar sem WhatsApp. Só abre neste computador.
+- **`atender-mensagem`** decide o que o cliente quer, busca só os dados necessários e monta a resposta.
+- **`dados`** é o único que sabe de onde vem o catálogo (`DATA_SOURCE`). Também grava os pedidos.
+- **`enviar`** manda a resposta ao cliente e os avisos à equipe.
+- **`equipe`** é a página de Aceitar/Recusar, o painel e o resumo do dia com o custo do WhatsApp.
 
 A lógica fica em `n8n/code/`: `motor.js` tem as telas, `leitura.js` entende o que o cliente escreve (regras fixas, sem IA) e `calculos.js` faz as contas, `planilha.js` lê a planilha, `whatsapp.js` traduz de e para o formato da Meta e `avisos.js` monta os avisos, as páginas da equipe e o resumo. O `n8n-import.ps1` copia tudo para dentro dos nós. **Edite o arquivo, não o nó.**
 
@@ -150,7 +152,7 @@ Ele pergunta os 4 dados, confere tudo com a Meta, abre o túnel e registra o end
 
 - **Ligou o PC de novo?** Rode `.\scripts\abrir-whatsapp.ps1`. O endereço do túnel muda a cada vez, e o script avisa a Meta. Para fechar: `-Fechar`.
 - **O bot parou de responder?** O token de teste vence rápido. Gere outro e rode o `conectar-whatsapp.ps1` de novo. O token que não vence usa um [usuário do sistema](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started).
-- **O seu "oi" chega, mas a resposta não?** Veja o erro no n8n, no nó "Enviar pelo WhatsApp" do `whatsapp-responder`. Se for `131030`, a Meta conhece o seu número sem o nono dígito: cadastre essa versão também no campo **Para**.
+- **O seu "oi" chega, mas a resposta não?** Veja o erro no n8n, no nó "Enviar pelo WhatsApp" do `enviar`. Se for `131030`, a Meta conhece o seu número sem o nono dígito: cadastre essa versão também no campo **Para**.
 - **Nada chega?** Confira se o app está no modo **Ao vivo** (Live). A Meta avisa que alguns avisos não saem no modo de desenvolvimento.
 
 **Segurança**

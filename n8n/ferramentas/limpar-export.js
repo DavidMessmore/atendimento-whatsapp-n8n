@@ -30,7 +30,9 @@ function principal([origem, destino]) {
   const prontos = fs
     .readdirSync(origem)
     .filter((arquivo) => arquivo.endsWith('.json'))
-    .map((arquivo) => limpar(JSON.parse(fs.readFileSync(path.join(origem, arquivo), 'utf8'))))
+    .map((arquivo) => JSON.parse(fs.readFileSync(path.join(origem, arquivo), 'utf8')))
+    .filter((workflow) => !workflow.isArchived)
+    .map(limpar)
     .map((workflow) => ({ workflow, arquivo: nomeDoArquivo(workflow.name) }));
 
   // Confere antes de gravar, para um workflow não apagar o outro

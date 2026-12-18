@@ -102,11 +102,13 @@ Entregar 3 perfis de exemplo, **fictícios**: `padaria` (pedido + encomenda), `r
 ### 5.1 Adaptador de dados (requisito central)
 Os workflows **nunca** falam direto com o Sheets ou com o Postgres. Eles chamam **sub-workflows de dados** com a mesma entrada e saída, e o adaptador escolhe a fonte por `DATA_SOURCE`:
 
-| Sub-workflow | Faz |
+**Como ficou (18/12/2026):** é um workflow só, `dados`, e quem chama diz a `consulta` (os nomes abaixo, sem o `dados.`).
+
+| Consulta | Faz |
 |---|---|
 | `dados.listar_categorias` | categorias com itens disponíveis |
 | `dados.listar_itens(categoria)` | itens da categoria |
-| `dados.buscar_item(id)` | um item |
+| `dados.buscar_itens(ids)` | um ou mais itens |
 | `dados.respostas_frequentes()` | perguntas e respostas fixas |
 | `dados.horarios_livres()` | para reserva/agendamento: a agenda e as vagas já pedidas; quem calcula os horários é o motor *(Fase 6)* |
 | `dados.salvar_solicitacao(...)` | grava a solicitação |
@@ -164,6 +166,19 @@ Outros:
 ---
 
 ## 7. Workflows do n8n
+
+**Simplificado em 18/12/2026, a pedido do autor:** eram 16 e viraram **6**, para dar para explicar a alguém. Nenhuma função saiu. Os nomes citados abaixo são os do plano original:
+
+| Workflow | Juntou |
+|---|---|
+| `whatsapp-entrada` | `whatsapp-entrada` + `whatsapp-responder` |
+| `simulador` | (igual) |
+| `atender-mensagem` | `atender-mensagem` + `motor-menu` |
+| `dados` | os 6 `dados.*` |
+| `enviar` | `enviar-ao-cliente` + `avisar-equipe` + `avisar-pedido` |
+| `equipe` | `responsavel` + `resumo-diario` |
+
+Roteiro de leitura: [docs/COMO-FUNCIONA.md](../COMO-FUNCIONA.md).
 
 1. **`whatsapp-entrada`:** webhook da Meta (com verificação), ignora status, deduplica, checa modo humano, chama o **motor do menu** e envia a resposta.
    - **Como ficou na Fase 4:** são dois. O `whatsapp-entrada` recebe e confere a **assinatura** da Meta (`WHATSAPP_APP_SECRET`); o `whatsapp-responder` cuida de cada mensagem. Cliente com nome de usuário pode vir **sem telefone**: aí o código de usuário da Meta faz o papel do telefone. Se algo falhar, o cliente recebe um "tente de novo".
