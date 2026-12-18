@@ -2,7 +2,7 @@
 
 Bot de atendimento por menus para pequenos negócios, feito com n8n e Postgres. **Não usa IA.** Para atender outro negócio, trocam-se a configuração e os dados, não os workflows.
 
-> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido), 3 (Google Sheets) e 4 (WhatsApp)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
+> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido), 3 (Google Sheets), 4 (WhatsApp), 5 (Avisos à equipe) e 6 (Reserva e agendamento)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
 
 ## Como ligar (Windows)
 
@@ -35,6 +35,33 @@ docker exec atendimento-whatsapp-postgres-1 psql -U atendimento -d app -c "selec
 Para testar o código do motor (precisa do Node.js): `node --test --test-reporter=spec n8n/code/*.test.js`. No fim sai um placar com as mensagens do bot em cada roteiro.
 
 Para desligar, sem perder dados: `.\scripts\parar.ps1`
+
+## Trocar de negócio
+
+Há três exemplos prontos, todos fictícios. Os workflows são os mesmos; só mudam a configuração e os dados:
+
+| Perfil | O que o cliente faz |
+|---|---|
+| `padaria` | Pedido e encomenda |
+| `restaurante` | Reserva de mesa e pedido para viagem |
+| `salao` | Agendamento de serviço |
+
+```powershell
+.\scripts\trocar-fonte.ps1 postgres
+.\scripts\trocar-perfil.ps1 restaurante -ComExemplo
+```
+
+O `-ComExemplo` **substitui** o catálogo, as respostas e a agenda que estão no banco pelos do exemplo. Para voltar, use `padaria` no lugar de `restaurante`. Se você usava a planilha, rode também `.\scripts\trocar-fonte.ps1 sheets`.
+
+## Como foi testado
+
+Tudo foi testado localmente, no Docker, sem usar nenhuma conta comercial:
+
+- **Testes automáticos do motor** (`node --test n8n/code/*.test.js`): transições do menu, cálculo do total e da taxa, horários, links assinados e roteiros de conversa que contam as mensagens do bot.
+- **Testes de ponta a ponta** com o n8n de verdade e serviços simulados que seguem os formatos da documentação oficial: a WhatsApp Cloud API (mensagens, botões, listas, assinatura e erros), um servidor de e-mail (SMTP) e um webhook no formato do Slack.
+- **Google Sheets**: catálogo, dúvidas e pedidos testados com uma planilha real; a agenda, com uma API do Google simulada.
+
+Cada cliente conecta a própria conta do WhatsApp, o próprio e-mail e a própria planilha pelo `.env`.
 
 ## Como uma mensagem anda pelos workflows
 
@@ -129,7 +156,7 @@ Ele pergunta os 4 dados, confere tudo com a Meta, abre o túnel e registra o end
 **Segurança**
 
 - O túnel passa por um "porteiro" que só libera `/webhook/whatsapp` e a página de Aceitar/Recusar (que só abre com link assinado). O editor do n8n, o painel e o simulador nunca aparecem na internet.
-- **Testado com uma Meta simulada**, não com a Meta de verdade: o projeto é a fechadura, e cada cliente traz a chave (a conta comercial dele).
+- O projeto é a fechadura, e cada cliente traz a chave: a conta comercial dele.
 - Mensagem sem a assinatura da Meta é recusada.
 - Cada cliente recebe no máximo `MAX_MSGS_POR_NUMERO_DIA` respostas por dia (padrão 60).
 
@@ -175,6 +202,16 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 - O pedido nasce como `aguardando_confirmacao`: quem confirma é uma pessoa.
 - 30 minutos sem mensagem e a sessão expira, com o carrinho junto.
 
+## Regras da reserva e do agendamento
+
+- Os horários saem da `agenda`: cada linha é uma faixa de um serviço num dia da semana. `Mesa, 5, 19:00, 23:30, 30, 40` quer dizer: sexta, das 19h às 23h30, de 30 em 30 minutos, 40 vagas em cada horário. O último horário termina junto com a faixa (aqui, começa às 23h).
+- `capacidade` conta **lugares** na reserva de mesa e **atendimentos ao mesmo tempo** no agendamento.
+- Cada horário conta as próprias vagas: uma reserva das 20h não ocupa as 20h30. Se a mesa fica presa por 2 horas, use `intervalo_min` de 120 ou uma capacidade menor.
+- Serviços diferentes não dividem vagas. Se a mesma pessoa faz escova e manicure, a equipe precisa conferir antes de aceitar.
+- Pedido esperando resposta já segura a vaga. Se a equipe recusar, ela volta.
+- Se a vaga acabar entre o resumo e o "Enviar", o cliente é avisado e escolhe outra.
+- Assim como no pedido, quem confirma é uma pessoa.
+
 ## O que é cada peça
 
 | Peça | Para que serve |
@@ -201,6 +238,7 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 | `importar-catalogo.ps1 [-Pasta ... ou -Excel ...]` | Troca catálogo, respostas e agenda do banco pelos CSVs da pasta ou pelas abas do Excel |
 | `conectar-planilha.ps1 -Chave ... -Planilha ...` | Confere e liga o bot a uma planilha do Google |
 | `trocar-fonte.ps1 postgres` ou `sheets` | Escolhe de onde vem o catálogo |
+| `trocar-perfil.ps1 <nome> [-ComExemplo]` | Troca o negócio que o bot atende |
 | `conectar-whatsapp.ps1` | Pergunta os dados da Meta, confere e liga o WhatsApp |
 | `abrir-whatsapp.ps1 [-Fechar]` | Abre (ou fecha) o túnel e avisa o endereço à Meta |
 | `n8n-import.ps1` | Leva `n8n/workflows/*.json` para o n8n e publica (**substitui** os de mesmo id) |
@@ -211,8 +249,10 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 - Os CSVs aceitam vírgula ou ponto e vírgula, e preço como `8.50` ou `8,50`. No Excel, salve como **CSV UTF-8**.
 - `disponivel` é `sim` ou `não`. `antecedencia_horas` é o prazo mínimo da encomenda.
 - `ordem` vale para o catálogo inteiro: a categoria que aparece primeiro é a que tem o menor número.
-- No `negocio.json`, `menu_principal` aceita as ações `ver_cardapio`, `cardapio_completo` (só aparece com `cardapio_url` preenchido), `fazer_pedido`, `duvidas` e `atendente`. O título é livre, com até 24 letras.
-- Na `agenda`, `dia_semana` vai de 0 (domingo) a 6 (sábado).
+- No `negocio.json`, `menu_principal` aceita as ações `ver_cardapio`, `cardapio_completo` (só aparece com `cardapio_url` preenchido), `fazer_pedido`, `reservar`, `agendar`, `duvidas` e `atendente`. O título é livre, com até 24 letras.
+- `modos` liga o que o negócio faz: `pedido`, `reserva`, `agendamento`. A ação `reservar` precisa do modo `reserva`, e `agendar`, do modo `agendamento`.
+- `reserva` aceita `servico` (o nome usado na agenda, padrão `Mesa`), `max_pessoas` e `antecedencia_minutos`. `agendamento` aceita `antecedencia_minutos`.
+- Na `agenda`, `dia_semana` vai de 0 (domingo) a 6 (sábado). Na planilha do Google também vale o nome do dia.
 - No `negocio.json`, `responsaveis` leva DDI + DDD + número, só dígitos. Dia fechado é uma lista vazia: `[]`.
 - `avisos.emails` é a lista de e-mails da equipe que recebe os avisos.
 - Perfis e dados de clientes reais são ignorados pelo Git de propósito.

@@ -1,0 +1,32 @@
+{
+  "nome": "Salão Bela Flor",
+  "ramo": "salao",
+  "emoji": "💇",
+  "responsaveis": ["5500000000000"],
+  "avisos": { "emails": ["equipe@exemplo.com.br"] },
+  "modos": ["agendamento"],
+  "agendamento": { "antecedencia_minutos": 120 },
+  "horario_funcionamento": {
+    "domingo": [],
+    "segunda": [],
+    "terca": [{ "abre": "09:00", "fecha": "19:00" }],
+    "quarta": [{ "abre": "09:00", "fecha": "19:00" }],
+    "quinta": [{ "abre": "09:00", "fecha": "19:00" }],
+    "sexta": [{ "abre": "09:00", "fecha": "19:00" }],
+    "sabado": [{ "abre": "08:00", "fecha": "17:00" }]
+  },
+  "feriados": ["2026-12-25", "2027-01-01"],
+  "entrega": { "tipos": ["retirada"] },
+  "menu_principal": [
+    { "acao": "agendar", "titulo": "Agendar horário", "descricao": "Escolha o serviço, o dia e o horário" },
+    { "acao": "duvidas", "titulo": "Preços e dúvidas", "descricao": "Serviços, preços, endereço e pagamento" },
+    { "acao": "atendente", "titulo": "Falar com atendente", "descricao": "Uma pessoa continua a conversa" }
+  ],
+  "cardapio_url": "",
+  "textos": {
+    "boas_vindas": "Aqui é o assistente virtual do *Salão Bela Flor* 💇 Por aqui você agenda seu horário, e a nossa equipe confirma com você.",
+    "privacidade": "🔒 Usamos seu número e seus dados só para este atendimento.",
+    "fora_do_horario": "🌙 Agora estamos fechados, mas pode agendar para outro dia: respondemos assim que abrirmos.",
+    "despedida": "Até breve! 💐"
+  }
+}

@@ -1,0 +1,10 @@
+id,nome,categoria,preco,unidade,disponivel,descricao,alergenicos_ou_obs,antecedencia_horas,ordem
+PRA01,Lasanha à bolonhesa,Pratos,42.00,porção,sim,Serve 1 pessoa,Contém glúten e leite,0,1
+PRA02,Espaguete ao sugo,Pratos,34.00,porção,sim,Molho de tomate da casa,Contém glúten,0,2
+PRA03,Risoto de cogumelos,Pratos,48.00,porção,sim,Arroz arbóreo e cogumelos frescos,Contém leite,0,3
+PRA04,Frango à parmegiana,Pratos,45.00,porção,sim,Com arroz e fritas,"Contém glúten, leite e ovo",0,4
+SOB01,Pudim de leite,Sobremesas,14.00,fatia,sim,Receita da casa,Contém leite e ovo,0,5
+SOB02,Tiramisù,Sobremesas,18.00,fatia,sim,Com café e cacau,"Contém glúten, leite e ovo",0,6
+BEB01,Suco de uva,Bebidas,10.00,copo,sim,Copo de 300 ml,,0,7
+BEB02,Água sem gás,Bebidas,5.00,garrafa,sim,Garrafa de 500 ml,,0,8
+BEB03,Refrigerante lata,Bebidas,7.00,lata,sim,Lata de 350 ml,,0,9

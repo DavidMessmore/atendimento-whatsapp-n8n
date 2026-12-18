@@ -1,0 +1,41 @@
+{
+  "nome": "Cantina Bom Sabor",
+  "ramo": "restaurante",
+  "emoji": "🍝",
+  "responsaveis": ["5500000000000"],
+  "avisos": { "emails": ["equipe@exemplo.com.br"] },
+  "modos": ["pedido", "reserva"],
+  "reserva": { "servico": "Mesa", "max_pessoas": 12, "antecedencia_minutos": 120 },
+  "horario_funcionamento": {
+    "domingo": [{ "abre": "11:30", "fecha": "16:00" }],
+    "segunda": [],
+    "terca": [{ "abre": "11:30", "fecha": "15:00" }, { "abre": "18:30", "fecha": "23:00" }],
+    "quarta": [{ "abre": "11:30", "fecha": "15:00" }, { "abre": "18:30", "fecha": "23:00" }],
+    "quinta": [{ "abre": "11:30", "fecha": "15:00" }, { "abre": "18:30", "fecha": "23:00" }],
+    "sexta": [{ "abre": "11:30", "fecha": "15:00" }, { "abre": "18:30", "fecha": "23:30" }],
+    "sabado": [{ "abre": "11:30", "fecha": "16:00" }, { "abre": "18:30", "fecha": "23:30" }]
+  },
+  "feriados": ["2026-12-25", "2027-01-01"],
+  "entrega": {
+    "tipos": ["retirada", "entrega"],
+    "preparo_minutos": 45,
+    "taxa_por_bairro": {
+      "Centro": 6.0,
+      "Jardim das Flores": 8.0
+    }
+  },
+  "menu_principal": [
+    { "acao": "reservar", "titulo": "Reservar mesa", "descricao": "Escolha o dia, o horário e quantas pessoas" },
+    { "acao": "ver_cardapio", "titulo": "Ver cardápio", "descricao": "Pratos, bebidas e sobremesas" },
+    { "acao": "fazer_pedido", "titulo": "Pedir para viagem", "descricao": "Para retirar ou receber em casa" },
+    { "acao": "duvidas", "titulo": "Dúvidas", "descricao": "Horário, endereço, pagamento" },
+    { "acao": "atendente", "titulo": "Falar com atendente", "descricao": "Uma pessoa continua a conversa" }
+  ],
+  "cardapio_url": "",
+  "textos": {
+    "boas_vindas": "Aqui é o assistente virtual da *Cantina Bom Sabor* 🍝 Por aqui você reserva uma mesa ou faz um pedido, e a nossa equipe confirma com você.",
+    "privacidade": "🔒 Usamos seu número e seus dados só para este atendimento.",
+    "fora_do_horario": "🌙 Agora estamos fechados, mas pode deixar sua reserva ou seu pedido para outro horário: respondemos assim que abrirmos.",
+    "despedida": "Obrigado pela preferência! 🍝"
+  }
+}

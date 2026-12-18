@@ -154,6 +154,55 @@ function problemaDoHorario(negocio, quando, minimo) {
   return aberto ? '' : 'Nesse horário estamos fechados.';
 }
 
+// ---------- Agenda (reserva de mesa e agendamento) ----------
+// Cada linha da agenda é uma faixa de um serviço num dia da semana:
+// { servico, dia_semana (0 = domingo), hora_inicio, hora_fim, intervalo_min, capacidade }.
+// Os horários começam em hora_inicio, de intervalo em intervalo, e cada um
+// precisa terminar até hora_fim. "capacidade" é quantas vagas cada horário
+// tem: lugares na reserva de mesa, atendimentos ao mesmo tempo no agendamento.
+// "ocupadas" são as vagas já pedidas: [{ servico, quando, vagas }].
+
+const chaveDaVaga = (servico, quando) => `${normalizar(servico)}|${quando}`;
+
+// Serviços da agenda, na ordem em que aparecem
+function servicosDaAgenda(agenda) {
+  return [...new Set(agenda.map(({ servico }) => servico))];
+}
+
+function horariosDaAgenda(agenda, { servico, dia, minimo, ocupadas = [], vagas = 1, feriados = [] }) {
+  if (feriados.includes(dia)) return [];
+  const semana = new Date(`${dia}T00:00:00Z`).getUTCDay();
+  const pedidas = new Map();
+  for (const ocupada of ocupadas) {
+    const chave = chaveDaVaga(ocupada.servico, ocupada.quando);
+    pedidas.set(chave, (pedidas.get(chave) ?? 0) + (Number(ocupada.vagas) || 1));
+  }
+  const livres = new Set();
+  for (const faixa of agenda) {
+    if (normalizar(faixa.servico) !== normalizar(servico) || Number(faixa.dia_semana) !== semana) continue;
+    const passo = Number(faixa.intervalo_min) * MINUTO;
+    const fim = lerLocal(`${dia}T${faixa.hora_fim}`);
+    if (!(passo > 0)) continue;
+    for (let hora = lerLocal(`${dia}T${faixa.hora_inicio}`); hora + passo <= fim; hora += passo) {
+      const quando = escreverLocal(hora);
+      const sobram = Number(faixa.capacidade) - (pedidas.get(chaveDaVaga(servico, quando)) ?? 0);
+      if (hora >= minimo && sobram >= vagas) livres.add(quando);
+    }
+  }
+  return [...livres].sort();
+}
+
+// Os próximos dias com pelo menos um horário livre
+function diasDaAgenda(agenda, opcoes) {
+  const dias = [];
+  const inicio = lerLocal(`${escreverLocal(opcoes.minimo).slice(0, 10)}T00:00`);
+  for (let i = 0; i < DIAS_PROCURADOS && dias.length < DIAS_OFERECIDOS; i += 1) {
+    const dia = escreverLocal(inicio + i * DIA).slice(0, 10);
+    if (horariosDaAgenda(agenda, { ...opcoes, dia }).length > 0) dias.push(dia);
+  }
+  return dias;
+}
+
 // "2026-12-18" -> "Sexta (18/12)"; com agora, usa "Hoje" e "Amanhã"
 function nomeDoDia(data, agora) {
   const dia = data.slice(0, 10);
@@ -163,4 +212,4 @@ function nomeDoDia(data, agora) {
   return `${nome} (${dia.slice(8, 10)}/${dia.slice(5, 7)})`;
 }
 
-module.exports = { DIA, DIAS, sugerirHorario, normalizar, cortar, lerQuantidade, lerHora, emCentavos, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, problemaDoHorario, nomeDoDia, escreverLocal, lerLocal }; // @so-testes
+module.exports = { DIA, DIAS, MINUTO, servicosDaAgenda, horariosDaAgenda, diasDaAgenda, sugerirHorario, normalizar, cortar, lerQuantidade, lerHora, emCentavos, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, problemaDoHorario, nomeDoDia, escreverLocal, lerLocal }; // @so-testes

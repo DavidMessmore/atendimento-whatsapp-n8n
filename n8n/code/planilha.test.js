@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { lerCatalogo, lerRespostas, consultas, linhaDaSolicitacao } = require('./planilha.js');
+const { lerCatalogo, lerRespostas, lerAgenda, consultas, linhaDaSolicitacao } = require('./planilha.js');
 
 const linha = (extra = {}) => ({ row_number: 2, id: 'PAO', nome: 'Pão', categoria: 'Pães', preco: 4.5, unidade: 'un', disponivel: 'sim', descricao: '', alergenicos_ou_obs: '', antecedencia_horas: 0, ordem: 1, ...extra });
 
@@ -68,4 +68,29 @@ test('linha da solicitação para o dono ler', () => {
   const { itens_json, ...resto } = linhaDaSolicitacao({ id: 3, status: 'aguardando_confirmacao' }, pedido, '2026-12-16T15:04:05.000-03:00');
   assert.deepEqual(resto, { tipo: 'pedido', telefone: '5500900000001', nome: 'Ana', total: 9, endereco: '', id: 3, status: 'aguardando_confirmacao', criada_em: '16/12/2026 15:04', data_hora_desejada: '17/12/2026 17:30', itens: '2x Pão' });
   assert.deepEqual(JSON.parse(itens_json), pedido.itens_json);
+});
+
+test('agenda: horas e dias em vários formatos, linha errada ignorada', () => {
+  const { dados, avisos } = lerAgenda([
+    { row_number: 2, servico: 'Mesa', dia_semana: 'sábado', hora_inicio: 0.75, hora_fim: '23h', intervalo_min: 30, capacidade: 40 },
+    { row_number: 3, servico: 'Mesa', dia_semana: 5, hora_inicio: '19:00:00', hora_fim: '23:00', intervalo_min: '30', capacidade: '' },
+    { row_number: 4, servico: 'Mesa', dia_semana: 'feriado', hora_inicio: '19:00', hora_fim: '23:00', intervalo_min: 30 },
+    { row_number: 5, servico: 'Mesa', dia_semana: 2, hora_inicio: '23:00', hora_fim: '19:00', intervalo_min: 30 },
+    { row_number: 6, servico: 'Mesa', dia_semana: 5, hora_inicio: '19:00', hora_fim: '22:00', intervalo_min: 30 },
+    { row_number: 7, servico: '', dia_semana: '', hora_inicio: '', hora_fim: '', intervalo_min: '' },
+  ]);
+  assert.deepEqual(dados, [
+    { servico: 'Mesa', dia_semana: 6, hora_inicio: '18:00', hora_fim: '23:00', intervalo_min: 30, capacidade: 40 },
+    { servico: 'Mesa', dia_semana: 5, hora_inicio: '19:00', hora_fim: '23:00', intervalo_min: 30, capacidade: 1 },
+  ]);
+  assert.equal(avisos.length, 3);
+  assert.match(avisos[0], /linha 4, ignorada: dia_semana inválido "feriado"/);
+  assert.match(avisos[1], /linha 5, ignorada: horário inválido/);
+  assert.match(avisos[2], /linha 6, ignorada: .*repetido/);
+  assert.deepEqual(consultas.horarios_livres([]), { dados: [], avisos: [] });
+});
+
+test('linha da reserva: sem "1x" na frente', () => {
+  const linha = linhaDaSolicitacao({ id: 9, status: 'aguardando_confirmacao' }, { tipo: 'reserva', itens_json: [{ nome: 'Mesa para 4 pessoas', quantidade: 1 }], data_hora_desejada: '2026-12-19T20:00:00-03:00' }, '2026-12-16T15:00:00-03:00');
+  assert.equal(linha.itens, 'Mesa para 4 pessoas');
 });

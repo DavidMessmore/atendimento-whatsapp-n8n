@@ -11,7 +11,7 @@
 //
 // ECONOMIA: a Meta cobra por mensagem entregue. Por isso cada turno é UMA
 // mensagem, com texto e botões juntos, e as perguntas vêm agrupadas.
-const { normalizar, cortar, lerQuantidade, lerHora, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, sugerirHorario, problemaDoHorario, nomeDoDia } = require('./calculos.js'); // @so-testes
+const { normalizar, cortar, lerQuantidade, lerHora, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, sugerirHorario, problemaDoHorario, nomeDoDia, MINUTO, lerLocal, servicosDaAgenda, horariosDaAgenda, diasDaAgenda } = require('./calculos.js'); // @so-testes
 const { lerItens, procurarItem, lerDados, limparNome } = require('./leitura.js'); // @so-testes
 
 const MINUTOS_DE_SESSAO = 30;
@@ -27,6 +27,8 @@ const ACOES_DO_MENU = {
   cardapio_completo: 'link',
   duvidas: 'duvidas:1',
   atendente: 'atendente',
+  reservar: 'reservar',
+  agendar: 'agendar',
 };
 
 const PALAVRAS_CHAVE = new Map([['menu', 'menu'], ['cancelar', 'cancelar'], ['atendente', 'atendente']]);
@@ -124,12 +126,25 @@ function lerId(id) {
     case 'alterar_itens': return { acao: 'alterar_itens', pagina };
     case 'trocar': return { acao: 'trocar', valor: tudo };
     case 'confirmar': return { acao: 'confirmar', valor: tudo };
+    // reserva de mesa e agendamento
+    case 'reservar': return { acao: 'reserva_comecar', valor: 'reserva' };
+    case 'agendar': return { acao: 'reserva_comecar', valor: 'agendamento' };
+    case 'pessoas': return { acao: 'reserva_pessoas', valor: tudo };
+    case 'servicos': return { acao: 'reserva_servicos', pagina };
+    case 'servico': return { acao: 'reserva_servico', valor: tudo };
+    case 'rdias': return { acao: 'reserva_dias' };
+    case 'rdia': return { acao: 'reserva_dia', valor: tudo };
+    case 'rhoras': return { acao: 'reserva_dia', valor: semPrimeiro, pagina };
+    case 'rhora': return { acao: 'reserva_hora', valor: tudo };
+    case 'renviar': return { acao: 'reserva_confirmar', valor: tudo };
     default: return { acao: 'nao_entendi' };
   }
 }
 
 // Texto livre: o que significa depende da última tela que o cliente viu
 function lerTexto(estado, escrito, carrinho) {
+  // Reserva e agendamento: as telas deles começam com "r_"
+  if (estado?.startsWith('r_')) return { acao: estado === 'r_nome' ? 'reserva_nome' : 'reserva_texto', valor: escrito, estado };
   if (estado === 'quantidade' && lerQuantidade(escrito)) return { acao: 'adicionar', produto: carrinho.pendente, valor: escrito };
   if (estado === 'nova_quantidade') return { acao: 'mudar_quantidade', produto: carrinho.pendente, valor: escrito };
   if (estado === 'nome') return { acao: 'responder_nome', valor: escrito };
@@ -158,6 +173,8 @@ function decidir({ mensagem, sessao, agora }) {
     else if (palavra) decisao = lerId(palavra);
     else decisao = lerTexto(sessao.estado, String(mensagem.texto ?? '').trim(), carrinho);
   }
+  // Reserva e agendamento sempre olham a agenda e as vagas de agora
+  if (decisao.acao.startsWith('reserva_')) return { ...decisao, consulta: 'horarios_livres', ids: [] };
   if (decisao.consulta) return { ...decisao, ids: [] };
 
   // Nas telas de carrinho, busca os itens dele (e o produto em questão) para
@@ -377,6 +394,309 @@ function telaResumo(ctx, quando, aviso) {
     : [[confirmar, 'Enviar p/ retirada'], ['entrega:entrega', 'Quero entrega'], ['alterar', 'Alterar']]));
 }
 
+
+// ---------- Reserva de mesa e agendamento ----------
+// Mesmo caminho do pedido: o bot junta tudo e manda para a equipe confirmar.
+// Fica em carrinho.reserva = { tipo, servico, pessoas, dia, quando }, ao lado
+// do carrinho de compras, que não se perde. ctx.dados aqui é a agenda, e
+// ctx.ocupadas são as vagas já pedidas (aguardando ou confirmadas).
+
+const PADRAO = {
+  reserva: { servico: 'Mesa', max_pessoas: 10, antecedencia_minutos: 60 },
+  agendamento: { antecedencia_minutos: 60 },
+};
+const configDe = (ctx, tipo) => ({ ...PADRAO[tipo], ...(ctx.negocio[tipo] ?? {}) });
+
+const PALAVRAS = {
+  reserva: { nome: 'reserva', o: 'a', seu: 'sua', emoji: '🍽️' },
+  agendamento: { nome: 'agendamento', o: 'o', seu: 'seu', emoji: '📅' },
+};
+
+const mesmoNome = (a, b) => normalizar(a) === normalizar(b);
+
+function descricaoDaReserva({ tipo, servico, pessoas }) {
+  return tipo === 'reserva' ? `${servico} para ${pessoas} ${pessoas === 1 ? 'pessoa' : 'pessoas'}` : servico;
+}
+
+function opcoesDaAgenda(ctx) {
+  const r = ctx.carrinho.reserva;
+  return {
+    servico: r.servico,
+    minimo: lerLocal(ctx.agora) + configDe(ctx, r.tipo).antecedencia_minutos * MINUTO,
+    ocupadas: ctx.ocupadas,
+    vagas: r.tipo === 'reserva' ? r.pessoas : 1,
+    feriados: ctx.negocio.feriados ?? [],
+  };
+}
+
+const livresNoDia = (ctx, dia) => horariosDaAgenda(ctx.dados, { ...opcoesDaAgenda(ctx), dia });
+
+// Igual ao proximaPergunta do pedido: pergunta o que falta ou mostra o resumo
+function proximaDaReserva(ctx, aviso) {
+  const r = ctx.carrinho.reserva;
+  if (!r) return menuPrincipal(ctx, juntar(aviso, 'Como posso ajudar? 😊'));
+  const servicos = servicosDaAgenda(ctx.dados);
+  if (r.tipo === 'reserva') {
+    r.servico = configDe(ctx, 'reserva').servico;
+    if (!r.pessoas) return perguntarPessoas(ctx, aviso);
+  } else if (!r.servico) {
+    if (servicos.length !== 1) return perguntarServico(ctx, aviso);
+    [r.servico] = servicos;
+  }
+  if (!servicos.some((servico) => mesmoNome(servico, r.servico))) {
+    delete ctx.carrinho.reserva;
+    return menuPrincipal(ctx, juntar(aviso, 'Não temos horários abertos para isso agora. Fale com um atendente, por favor.'));
+  }
+  if (r.quando && !livresNoDia(ctx, r.quando.slice(0, 10)).includes(r.quando)) {
+    const dia = r.quando.slice(0, 10);
+    delete r.quando;
+    return perguntarHoraDaReserva(ctx, dia, juntar(aviso, 'Esse horário não está livre.'));
+  }
+  if (r.quando && !nomeDoCliente(ctx)) {
+    const { o, nome } = PALAVRAS[r.tipo];
+    return tela('r_nome', texto(juntar(aviso, `Em qual nome fica ${o} ${nome}?`)));
+  }
+  if (r.quando) return resumoDaReserva(ctx, aviso);
+  if (r.dia) return perguntarHoraDaReserva(ctx, r.dia, aviso);
+  return perguntarDiaDaReserva(ctx, aviso);
+}
+
+function perguntarPessoas(ctx, aviso) {
+  const { max_pessoas: maximo } = configDe(ctx, 'reserva');
+  const ate = Math.min(maximo, 8);
+  const opcoes = Array.from({ length: ate }, (_, i) => [`pessoas:${i + 1}`, i === 0 ? '1 pessoa' : `${i + 1} pessoas`]);
+  return tela('r_pessoas', lista(juntar(
+    aviso,
+    '🍽️ *Reserva de mesa*\nPara quantas pessoas?',
+    maximo > ate && `Mais gente? Escreva o número (até ${maximo}).`,
+    '💡 Já sabe o dia? Escreva tudo de uma vez. Exemplo: 4 pessoas, sábado 20h',
+  ), opcoes));
+}
+
+function perguntarServico(ctx, aviso) {
+  const servicos = servicosDaAgenda(ctx.dados);
+  if (servicos.length === 0) {
+    delete ctx.carrinho.reserva;
+    return menuPrincipal(ctx, juntar(aviso, 'Não temos horários abertos agora. Fale com um atendente, por favor.'));
+  }
+  return tela('r_servico', listaPaginada(
+    juntar(aviso, '📅 *Agendamento*\nQual serviço você quer?', `💡 Já sabe o dia? Escreva tudo de uma vez. Exemplo: ${servicos[0].toLowerCase()}, sábado 15h`),
+    servicos.map((servico) => [`servico:${servico}`, servico]),
+    ctx.pagina,
+    (p) => `servicos:${p}`,
+    ['menu', 'Menu principal'],
+  ));
+}
+
+function perguntarDiaDaReserva(ctx, aviso) {
+  const r = ctx.carrinho.reserva;
+  delete r.dia;
+  delete r.quando;
+  const dias = diasDaAgenda(ctx.dados, opcoesDaAgenda(ctx));
+  if (dias.length === 0) {
+    const semVaga = juntar(aviso, `Não encontrei horário livre nos próximos dias para ${descricaoDaReserva(r).toLowerCase()}. Fale com um atendente, por favor.`);
+    delete ctx.carrinho.reserva;
+    return menuPrincipal(ctx, semVaga);
+  }
+  return tela('r_dia', lista(
+    juntar(aviso, `${PALAVRAS[r.tipo].emoji} ${descricaoDaReserva(r)}: para qual dia?`, `Escolha na lista ou escreva dia e hora. Exemplo: sábado ${r.tipo === 'reserva' ? '20h' : '15h'}`),
+    dias.map((dia) => [`rdia:${dia}`, nomeDoDia(dia, ctx.agora)]),
+  ));
+}
+
+function perguntarHoraDaReserva(ctx, dia, aviso) {
+  const r = ctx.carrinho.reserva;
+  const horas = /^\d{4}-\d{2}-\d{2}$/.test(dia) ? livresNoDia(ctx, dia) : [];
+  if (horas.length === 0) return perguntarDiaDaReserva(ctx, juntar(aviso, 'Nesse dia não temos horário livre.'));
+  r.dia = dia;
+  return tela('r_hora', listaPaginada(
+    juntar(aviso, `${nomeDoDia(dia, ctx.agora)}: qual horário? Estes estão livres.`),
+    horas.map((hora) => [`rhora:${hora}`, hora.slice(11)]),
+    ctx.pagina,
+    (p) => `rhoras:${p}:${dia}`,
+    ['rdias', 'Outro dia'],
+  ));
+}
+
+function resumoDaReserva(ctx, aviso) {
+  const r = ctx.carrinho.reserva;
+  const { nome, o, seu, emoji } = PALAVRAS[r.tipo];
+  return tela('r_resumo', botoes(
+    juntar(
+      aviso,
+      `📋 *Confira ${o} ${seu} ${nome}*`,
+      [`${emoji} ${descricaoDaReserva(r)}`, `👤 Nome: ${nomeDoCliente(ctx)}`, `🕒 Quando: ${nomeDoDia(r.quando, ctx.agora)}, às ${r.quando.slice(11)}`].join('\n'),
+      'A equipe confere a agenda e confirma com você antes de valer.',
+      'Para trocar o nome ou o horário, é só escrever aqui.',
+    ),
+    // O botão leva o horário que o cliente viu
+    [[`renviar:${r.quando}`, `Enviar ${nome}`], ['rdias', 'Outro horário'], ['limpar', 'Cancelar']],
+  ));
+}
+
+// "4 pessoas, sábado 20h", "corte, amanhã 15h", "20h", "Maria"...
+function lerTextoDaReserva(ctx) {
+  const { carrinho, negocio, agora, estado } = ctx;
+  const r = carrinho.reserva;
+  let resto = String(ctx.valor ?? '').normalize('NFC').trim();
+  let entendeu = false;
+  const avisos = [];
+
+  // Número no começo: na tela de pessoas, ou seguido de "pessoas"
+  const numero = normalizar(resto).match(estado === 'r_pessoas' ? /^(\d{1,3})(?:\s*(?:pessoas?|lugares?))?(?=[\s,;.]|$)/ : /^(\d{1,3})\s*(?:pessoas?|lugares?)(?=[\s,;.]|$)/);
+  if (r.tipo === 'reserva' && numero) {
+    const pessoas = Number(numero[1]);
+    const { max_pessoas: maximo } = configDe(ctx, 'reserva');
+    if (pessoas >= 1 && pessoas <= maximo) {
+      r.pessoas = pessoas;
+      entendeu = true;
+    } else {
+      avisos.push(pessoas > maximo ? `Para mais de ${maximo} pessoas, fale com um atendente.` : 'Preciso de um número de pessoas.');
+    }
+    resto = resto.slice(numero[0].length).replace(/^[\s,;.]+/, '');
+  }
+
+  // Nome do serviço no começo (o mais comprido que combinar)
+  if (r.tipo === 'agendamento' && (estado === 'r_servico' || !r.servico)) {
+    const simples = normalizar(resto);
+    const achado = servicosDaAgenda(ctx.dados)
+      .filter((servico) => new RegExp(`^${normalizar(servico).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[\\s,;.]|$)`).test(simples))
+      .sort((a, b) => b.length - a.length)[0];
+    const parecido = achado ?? (() => {
+      const [primeiro] = resto.split(/[,;\n]/);
+      const achados = procurarItem(primeiro, servicosDaAgenda(ctx.dados).map((servico) => ({ nome: servico })));
+      return achados.length === 1 ? achados[0].nome : null;
+    })();
+    if (parecido) {
+      r.servico = parecido;
+      entendeu = true;
+      resto = achado ? resto.slice(achado.length).replace(/^[\s,;.]+/, '') : resto.split(/[,;\n]/).slice(1).join(',');
+    } else if (estado === 'r_servico') {
+      return perguntarServico(ctx, 'Não encontrei esse serviço. Escolha na lista, por favor.');
+    }
+  }
+
+  // Dia, hora e nome, como no pedido
+  const soHora = estado === 'r_hora' ? lerHora(resto) : null;
+  const lido = soHora ? { hora: soHora } : lerDados(resto, negocio, agora, { faltaNome: estado === 'r_resumo' });
+  if (lido.nome && limparNome(lido.nome)) {
+    carrinho.nome = limparNome(lido.nome);
+    entendeu = true;
+  }
+  if (lido.dia || lido.hora) {
+    entendeu = true;
+    const comVaga = lido.hora && !lido.dia && r.servico && (r.tipo === 'agendamento' || r.pessoas)
+      ? diasDaAgenda(ctx.dados, opcoesDaAgenda(ctx)).find((dia) => livresNoDia(ctx, dia).includes(`${dia}T${lido.hora}`))
+      : null;
+    r.dia = lido.dia ?? (estado === 'r_hora' ? r.dia : null) ?? comVaga ?? r.dia ?? agora.slice(0, 10);
+    if (lido.hora) r.quando = `${r.dia}T${lido.hora}`;
+    else delete r.quando;
+  }
+  if (!entendeu && avisos.length === 0) avisos.push('Não entendi 😅');
+  return proximaDaReserva(ctx, avisos.join(' '));
+}
+
+const TELAS_DA_RESERVA = {
+  reserva_comecar(ctx) {
+    if (!(ctx.negocio.modos ?? []).includes(ctx.valor)) return TELAS.nao_entendi(ctx);
+    ctx.carrinho.reserva = { tipo: ctx.valor };
+    return proximaDaReserva(ctx);
+  },
+
+  reserva_pessoas(ctx) {
+    const r = ctx.carrinho.reserva;
+    if (r?.tipo !== 'reserva') return proximaDaReserva(ctx);
+    const pessoas = lerQuantidade(ctx.valor);
+    const { max_pessoas: maximo } = configDe(ctx, 'reserva');
+    if (!pessoas || pessoas > maximo) return perguntarPessoas(ctx, `Para mais de ${maximo} pessoas, fale com um atendente.`);
+    r.pessoas = pessoas;
+    return proximaDaReserva(ctx);
+  },
+
+  // "Ver mais" da lista de serviços
+  reserva_servicos(ctx) {
+    if (ctx.carrinho.reserva?.tipo !== 'agendamento') return proximaDaReserva(ctx);
+    return perguntarServico(ctx);
+  },
+
+  reserva_servico(ctx) {
+    const r = ctx.carrinho.reserva;
+    if (r?.tipo !== 'agendamento') return proximaDaReserva(ctx);
+    const servico = servicosDaAgenda(ctx.dados).find((nome) => mesmoNome(nome, ctx.valor));
+    if (!servico) return perguntarServico(ctx, 'Esse serviço não está mais na agenda.');
+    r.servico = servico;
+    return proximaDaReserva(ctx);
+  },
+
+  reserva_dias(ctx) {
+    if (!ctx.carrinho.reserva) return proximaDaReserva(ctx);
+    return perguntarDiaDaReserva(ctx);
+  },
+
+  reserva_dia(ctx) {
+    const r = ctx.carrinho.reserva;
+    if (!r?.servico) return proximaDaReserva(ctx);
+    delete r.quando;
+    return perguntarHoraDaReserva(ctx, ctx.valor);
+  },
+
+  reserva_hora(ctx) {
+    const r = ctx.carrinho.reserva;
+    if (!r?.servico || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(ctx.valor)) return proximaDaReserva(ctx);
+    r.dia = ctx.valor.slice(0, 10);
+    r.quando = ctx.valor;
+    return proximaDaReserva(ctx);
+  },
+
+  reserva_nome(ctx) {
+    const nome = limparNome(ctx.valor);
+    if (!nome) return tela('r_nome', texto('Escreva só o seu nome, por favor.'));
+    ctx.carrinho.nome = nome;
+    return proximaDaReserva(ctx);
+  },
+
+  reserva_texto(ctx) {
+    if (!ctx.carrinho.reserva) return proximaDaReserva(ctx);
+    return lerTextoDaReserva(ctx);
+  },
+
+  reserva_confirmar(ctx) {
+    const { carrinho, negocio, agora } = ctx;
+    const r = carrinho.reserva;
+    if (!r) return proximaDaReserva(ctx);
+    if (r.quando !== ctx.valor) return proximaDaReserva(ctx, 'Mudou alguma coisa. Confira de novo, por favor.');
+    const conferido = proximaDaReserva(ctx); // a vaga ainda está livre?
+    if (conferido.estado !== 'r_resumo') return conferido;
+
+    const { nome, o } = PALAVRAS[r.tipo];
+    const fuso = agora.match(/(Z|[+-]\d{2}:\d{2})$/)[0];
+    const solicitacao = {
+      tipo: r.tipo,
+      telefone: ctx.telefone,
+      nome: nomeDoCliente(ctx),
+      // "vagas" é quanto da capacidade este pedido ocupa
+      itens_json: [{ servico: r.servico, nome: descricaoDaReserva(r), quantidade: 1, vagas: r.tipo === 'reserva' ? r.pessoas : 1, ...(r.tipo === 'reserva' ? { pessoas: r.pessoas } : {}) }],
+      total: null,
+      entrega_tipo: null,
+      endereco: null,
+      data_hora_desejada: `${r.quando}:00${fuso}`,
+      origem: 'basico',
+      canal: ctx.canal,
+      observacoes: null,
+    };
+    delete carrinho.reserva;
+    const O = o.toUpperCase();
+    return {
+      ...tela('menu', texto(juntar(
+        `Recebemos o seu pedido de ${nome}! 🎉`,
+        `Agora uma pessoa da equipe confere a agenda e te responde por aqui. *${O} ${nome} só vale depois dessa confirmação.*`,
+        negocio.textos.despedida,
+      ))),
+      solicitacao,
+    };
+  },
+};
+
 const TELAS = {
   boas_vindas(ctx) {
     const { boas_vindas, privacidade, fora_do_horario } = ctx.negocio.textos;
@@ -456,7 +776,6 @@ const TELAS = {
     return tela('menu', texto(`Aqui está o nosso cardápio completo: ${ctx.negocio.cardapio_url}`));
   },
 
-  // Na Fase 5 esta opção passa a chamar uma pessoa de verdade.
   // O bot avisa a equipe e fica quieto com este cliente até alguém devolver,
   // o prazo de HORAS_ATENDENTE passar ou o cliente escrever "menu".
   atendente: () => ({
@@ -665,11 +984,13 @@ const TELAS = {
       solicitacao,
     };
   },
+
+  ...TELAS_DA_RESERVA,
 };
 
-function montar({ telefone, mensagem, sessao, agora }, { decisao, dados, negocio }) {
+function montar({ telefone, mensagem, sessao, agora }, { decisao, dados, negocio, ocupadas = [] }) {
   const canal = mensagem.canal ?? 'whatsapp';
-  const ctx = { ...decisao, telefone, canal, nome_perfil: mensagem.nome_perfil, agora, negocio, dados, carrinho: carrinhoDaSessao(sessao, agora) };
+  const ctx = { ...decisao, telefone, canal, nome_perfil: mensagem.nome_perfil, agora, negocio, dados, ocupadas, carrinho: carrinhoDaSessao(sessao, agora) };
   const { estado, resposta, solicitacao = null, atendente: chamou } = TELAS[decisao.acao](ctx);
   // Quem estava com uma pessoa e voltou a mexer no menu sai do modo humano
   const atendente = chamou ?? (sessao?.humano && decisao.acao !== 'silencio' ? 'liberar' : null);

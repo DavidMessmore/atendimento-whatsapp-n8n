@@ -55,7 +55,25 @@ function linkValido({ t, s, v, a }, calculada, agora) {
 
 // ---------- Aviso de pedido novo ----------
 
+// Pedido, reserva ou agendamento: muda o nome e o gênero das palavras
+const TIPOS = {
+  pedido: { nome: 'Pedido', o: 'o', aceito: 'aceito', recusado: 'recusado' },
+  reserva: { nome: 'Reserva', o: 'a', aceito: 'aceita', recusado: 'recusada' },
+  agendamento: { nome: 'Agendamento', o: 'o', aceito: 'aceito', recusado: 'recusado' },
+};
+const tipoDe = (s) => TIPOS[s.tipo] ?? TIPOS.pedido;
+const rotulo = (s) => `${tipoDe(s).nome} nº ${s.id}`;
+
+// "Reserva nº 7 aceita." / "Pedido nº 5 recusado."
+function textoDaDecisao(s) {
+  const t = tipoDe(s);
+  return `${rotulo(s)} ${s.status === 'confirmada' ? t.aceito : t.recusado}.`;
+}
+
 function linhasDoPedido(s) {
+  if (s.tipo && s.tipo !== 'pedido') {
+    return [...(s.itens_json ?? []).map((i) => i.nome), `Para: ${quando(s.data_hora_desejada)}`];
+  }
   return [
     ...(s.itens_json ?? []).map((i) => `${i.quantidade}x ${i.nome}: ${reais(i.subtotal)}`),
     `Total: ${reais(s.total)}`,
@@ -67,10 +85,11 @@ function linhasDoPedido(s) {
 function avisoDePedido(s, { negocio, link }) {
   const cliente = `${s.nome ?? 'Cliente'} (${s.telefone})`;
   const linhas = linhasDoPedido(s);
+  const resumo = s.tipo && s.tipo !== 'pedido' ? `${(s.itens_json ?? []).map((i) => i.nome).join(', ')} · ${quando(s.data_hora_desejada)}` : reais(s.total);
   return {
-    assunto: `🛎️ Pedido nº ${s.id}: ${reais(s.total)} · ${s.nome ?? 'cliente'}`,
-    texto: [`Pedido nº ${s.id} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\n'),
-    html: pagina(`Pedido nº ${s.id}`, `
+    assunto: `🛎️ ${rotulo(s)}: ${resumo} · ${s.nome ?? 'cliente'}`,
+    texto: [`${rotulo(s)} na ${negocio.nome}`, `Cliente: ${cliente}`, '', ...linhas, '', `Aceitar ou recusar: ${link}`].join('\n'),
+    html: pagina(rotulo(s), `
       <p>Cliente: <b>${escapar(cliente)}</b></p>
       <ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>
       <p>O cliente está esperando. Confira se tem tudo antes de aceitar.</p>
@@ -105,12 +124,12 @@ function paginaDoPedido(s, campos) {
   const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');
   const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;
   if (s.status !== 'aguardando_confirmacao') {
-    return pagina(`Pedido nº ${s.id}`, `${topo}<p class="caixa">Este pedido já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);
+    return pagina(rotulo(s), `${topo}<p class="caixa">${tipoDe(s).o === 'a' ? 'Esta' : 'Este'} ${tipoDe(s).nome.toLowerCase()} já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);
   }
   const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type="hidden" name="${nome}" value="${escapar(valor)}">`).join('');
-  return pagina(`Pedido nº ${s.id}`, `${topo}
+  return pagina(rotulo(s), `${topo}
     <form method="post" class="caixa">${ocultos}
-      <label>Recado para o cliente (opcional)<br><textarea name="recado" maxlength="300" placeholder="Ex.: acabou a baguete, mandamos pão francês no lugar"></textarea></label>
+      <label>Recado para o cliente (opcional)<br><textarea name="recado" maxlength="300" placeholder="${s.tipo && s.tipo !== 'pedido' ? 'Ex.: deixamos a mesa perto da janela' : 'Ex.: acabou a baguete, mandamos pão francês no lugar'}"></textarea></label>
       <p><button name="decisao" value="aceitar">Aceitar</button> <button name="decisao" value="recusar" class="recusar">Recusar</button></p>
     </form>`);
 }
@@ -135,8 +154,11 @@ function painel(itens) {
   const humanos = itens.filter((i) => i.tipo === 'h');
   const linha = (texto, link) => `<li><a href="${escapar(link)}">${escapar(texto)}</a></li>`;
   return pagina('Painel da equipe', `
-    <h2>Pedidos esperando resposta (${pedidos.length})</h2>
-    <ul>${pedidos.map((p) => linha(`Nº ${p.id} · ${p.nome ?? ''} · ${reais(p.total)} · para ${quando(p.data_hora_desejada)}`, p.link)).join('') || '<li>Nenhum 🎉</li>'}</ul>
+    <h2>Esperando resposta (${pedidos.length})</h2>
+    <ul>${pedidos.map((p) => {
+      const oque = p.solicitacao && p.solicitacao !== 'pedido' ? (p.itens_json ?? []).map((i) => i.nome).join(', ') : reais(p.total);
+      return linha(`${TIPOS[p.solicitacao]?.nome ?? 'Pedido'} nº ${p.id} · ${p.nome ?? ''} · ${oque} · para ${quando(p.data_hora_desejada)}`, p.link);
+    }).join('') || '<li>Nenhum 🎉</li>'}</ul>
     <h2>Clientes esperando uma pessoa (${humanos.length})</h2>
     <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>
     <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);
@@ -147,10 +169,13 @@ function painel(itens) {
 function respostaAoCliente(s, decisao, recado) {
   const extra = String(recado ?? '').trim().slice(0, 300);
   const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';
+  const t = tipoDe(s);
+  const confirmado = t.o === 'a' ? 'confirmada' : 'confirmado';
   if (decisao === 'aceitar') {
-    return { tipo: 'texto', texto: [`✅ *Pedido nº ${s.id} confirmado!*`, linhasDoPedido(s).join('\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\n\n') };
+    return { tipo: 'texto', texto: [`✅ *${rotulo(s)} ${confirmado}!*`, linhasDoPedido(s).join('\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\n\n') };
   }
-  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender o pedido nº ${s.id}.`, recadoDaEquipe, 'Se quiser, faça um novo pedido escrevendo *menu*.'].filter(Boolean).join('\n\n') };
+  const novo = s.tipo && s.tipo !== 'pedido' ? 'escolha outro horário' : 'faça um novo pedido';
+  return { tipo: 'texto', texto: [`😕 Não vamos conseguir atender ${t.o} ${t.nome.toLowerCase()} nº ${s.id}.`, recadoDaEquipe, `Se quiser, ${novo} escrevendo *menu*.`].filter(Boolean).join('\n\n') };
 }
 
 // ---------- Resumo do dia e custo ----------
@@ -168,8 +193,8 @@ function resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, a
   const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;
   const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');
   const linhas = [
-    `Pedidos de hoje: ${solicitacoes.length} (aceitos ${porStatus('confirmada')}, recusados ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,
-    `Total aceito hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,
+    `Solicitações de hoje: ${solicitacoes.length} (aceitas ${porStatus('confirmada')}, recusadas ${porStatus('recusada')}, esperando ${porStatus('aguardando_confirmacao')})`,
+    `Total de pedidos aceitos hoje: ${reais(aceitas.reduce((t, s) => t + Number(s.total ?? 0), 0))}`,
     `Esperando resposta, de qualquer dia: ${pendentes}`,
     `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,
   ];
@@ -182,4 +207,4 @@ function resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, a
   };
 }
 
-module.exports = { escapar, oQueAssinar, validadeDoLink, montarLink, linkValido, avisoDePedido, avisoDeAtendente, paginaDoPedido, paginaDoAtendente, paginaDeResultado, PAGINA_INVALIDA, painel, respostaAoCliente, custoDoMes, resumoDoDia }; // @so-testes
+module.exports = { rotulo, textoDaDecisao, escapar, oQueAssinar, validadeDoLink, montarLink, linkValido, avisoDePedido, avisoDeAtendente, paginaDoPedido, paginaDoAtendente, paginaDeResultado, PAGINA_INVALIDA, painel, respostaAoCliente, custoDoMes, resumoDoDia }; // @so-testes

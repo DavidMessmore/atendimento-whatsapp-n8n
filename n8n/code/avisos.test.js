@@ -67,7 +67,20 @@ test('resumo do dia', () => {
     solicitacoes: [{ status: 'confirmada', total: 10 }, { status: 'confirmada', total: 5.5 }, { status: 'recusada', total: 9 }],
     avisosDaPlanilha: ['linha 3 ignorada'],
   });
-  assert.match(r.texto, /Pedidos de hoje: 3 \(aceitos 2, recusados 1, esperando 0\)\nTotal aceito hoje: R\$ 15,50/);
+  assert.match(r.texto, /Solicitações de hoje: 3 \(aceitas 2, recusadas 1, esperando 0\)\nTotal de pedidos aceitos hoje: R\$ 15,50/);
   assert.match(r.texto, /Atenção:\nJá foram 900 de 1000[\s\S]*Planilha: linha 3 ignorada/);
   assert.match(r.assunto, /⚠️ atenção/);
+});
+
+test('reserva e agendamento: palavras certas para a equipe e para o cliente', () => {
+  const reserva = { id: 9, tipo: 'reserva', telefone: '5500900000001', nome: 'Bia', total: null, status: 'aguardando_confirmacao', itens_json: [{ nome: 'Mesa para 4 pessoas', quantidade: 1 }], data_hora_desejada: '2026-12-19T20:00:00-03:00' };
+  const aviso = a.avisoDePedido(reserva, { negocio, link: 'http://x' });
+  assert.equal(aviso.assunto, '🛎️ Reserva nº 9: Mesa para 4 pessoas · 19/12 às 20:00 · Bia');
+  assert.ok(!aviso.texto.includes('Total') && !aviso.texto.includes('Retirar'));
+  assert.equal(a.respostaAoCliente(reserva, 'aceitar', '').texto, '✅ *Reserva nº 9 confirmada!*\n\nMesa para 4 pessoas\nPara: 19/12 às 20:00\n\nObrigado! Qualquer coisa, é só chamar por aqui.');
+  assert.match(a.respostaAoCliente(reserva, 'recusar', '').texto, /^😕 Não vamos conseguir atender a reserva nº 9\.[\s\S]*escolha outro horário/);
+  assert.equal(a.textoDaDecisao({ ...reserva, status: 'confirmada' }), 'Reserva nº 9 aceita.');
+  assert.equal(a.textoDaDecisao({ ...reserva, tipo: 'agendamento', status: 'recusada' }), 'Agendamento nº 9 recusado.');
+  assert.match(a.paginaDoPedido({ ...reserva, status: 'confirmada' }, {}), /Esta reserva já foi <b>aceito/);
+  assert.match(a.painel([{ tipo: 'p', solicitacao: 'reserva', ...reserva, tipo_: 0, link: 'x' }].map(({ tipo_, ...i }) => ({ ...i, tipo: 'p' }))), /Reserva nº 9 · Bia · Mesa para 4 pessoas · para 19\/12 às 20:00/);
 });

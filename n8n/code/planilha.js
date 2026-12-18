@@ -3,7 +3,7 @@
 //
 // Planilha é editada à mão, então erros acontecem. Uma linha com problema é
 // ignorada e vira um aviso: ela não pode parar o atendimento.
-const { normalizar } = require('./calculos.js'); // @so-testes
+const { normalizar, DIAS } = require('./calculos.js'); // @so-testes
 
 // "Preço " e "preco" são a mesma coluna
 function arrumarLinha(linha) {
@@ -98,6 +98,49 @@ function lerRespostas(linhas) {
   return { dados: dados.sort(porOrdem('pergunta_curta')), avisos };
 }
 
+// "19:00", "19h", ou a fração do dia que o Google manda numa célula de hora
+// (0,75 = 18:00) -> "19:00"; null se não der
+function lerHoraDaPlanilha(valor) {
+  let minutos;
+  if (typeof valor === 'number') minutos = Math.round(valor * 24 * 60);
+  else {
+    const achou = String(valor).trim().match(/^(\d{1,2})(?:[:h](\d{2}))?(?::\d{2})?h?$/i);
+    minutos = achou ? Number(achou[1]) * 60 + Number(achou[2] ?? 0) : NaN;
+  }
+  if (!(minutos >= 0 && minutos <= 24 * 60)) return null;
+  return `${String(Math.floor(minutos / 60)).padStart(2, '0')}:${String(minutos % 60).padStart(2, '0')}`;
+}
+
+// 0 a 6 (0 = domingo) ou o nome do dia: "sábado", "segunda-feira"
+function lerDiaDaSemana(valor) {
+  if (/^[0-6]$/.test(String(valor).trim())) return Number(valor);
+  const nome = normalizar(valor).replace(/[- ]feira$/, '');
+  const dia = DIAS.indexOf(nome);
+  return dia >= 0 ? dia : null;
+}
+
+function lerAgenda(linhas) {
+  // Na agenda, o mesmo serviço aparece em várias linhas (uma por dia e faixa)
+  const comChave = linhas.map((linha) => {
+    const vazia = [linha.servico, linha.dia_semana, linha.hora_inicio].every((valor) => String(valor ?? '').trim() === '');
+    // "19:00" e "19:00:00" são o mesmo horário
+    const partes = [String(linha.servico ?? '').trim(), lerDiaDaSemana(linha.dia_semana ?? '') ?? linha.dia_semana, lerHoraDaPlanilha(linha.hora_inicio ?? '') ?? linha.hora_inicio];
+    return { chave: vazia ? '' : partes.join(' | '), ...linha };
+  });
+  return lerAba('agenda', comChave, ['chave', 'servico', 'dia_semana', 'hora_inicio', 'hora_fim', 'intervalo_min'], (linha) => {
+    const dia = lerDiaDaSemana(linha.dia_semana);
+    const inicio = lerHoraDaPlanilha(linha.hora_inicio);
+    const fim = lerHoraDaPlanilha(linha.hora_fim);
+    const intervalo = lerInteiro(linha.intervalo_min);
+    const capacidade = (linha.capacidade ?? '') === '' ? 1 : lerInteiro(linha.capacidade);
+    if (dia === null) return `dia_semana inválido "${linha.dia_semana}" (use 0 a 6, 0 = domingo, ou o nome do dia)`;
+    if (!inicio || !fim || fim <= inicio) return `horário inválido "${linha.hora_inicio}" a "${linha.hora_fim}"`;
+    if (!intervalo) return `intervalo_min inválido "${linha.intervalo_min}"`;
+    if (!capacidade) return `capacidade inválida "${linha.capacidade}"`;
+    return { servico: String(linha.servico), dia_semana: dia, hora_inicio: inicio, hora_fim: fim, intervalo_min: intervalo, capacidade };
+  });
+}
+
 // As mesmas consultas que os workflows dados.* fazem no Postgres
 const consultas = {
   listar_categorias(linhas) {
@@ -118,6 +161,10 @@ const consultas = {
     const { dados, avisos } = lerRespostas(linhas);
     return { dados: dados.map(({ pergunta_curta, resposta }) => ({ pergunta_curta, resposta })), avisos };
   },
+  // As vagas já pedidas vêm sempre do Postgres; aqui é só a agenda
+  horarios_livres(linhas) {
+    return lerAgenda(linhas);
+  },
 };
 
 // Linha da aba "solicitacoes": uma cópia do pedido para o dono acompanhar
@@ -130,9 +177,9 @@ function linhaDaSolicitacao({ id, status }, solicitacao, criadaEm) {
     status,
     criada_em: naPlanilha(criadaEm),
     data_hora_desejada: naPlanilha(solicitacao.data_hora_desejada),
-    itens: itens_json.map(({ quantidade, nome }) => `${quantidade}x ${nome}`).join(', '),
+    itens: itens_json.map(({ quantidade, nome }) => (solicitacao.tipo === 'pedido' ? `${quantidade}x ${nome}` : nome)).join(', '),
     itens_json: JSON.stringify(itens_json),
   };
 }
 
-module.exports = { lerCatalogo, lerRespostas, consultas, linhaDaSolicitacao }; // @so-testes
+module.exports = { lerCatalogo, lerRespostas, lerAgenda, consultas, linhaDaSolicitacao }; // @so-testes

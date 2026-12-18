@@ -9,6 +9,8 @@
 # de verdade). Só os exemplos fictícios entram.
 /config/negocios/*
 !/config/negocios/padaria/
+!/config/negocios/restaurante/
+!/config/negocios/salao/
 /dados/*
 !/dados/exemplos/
 

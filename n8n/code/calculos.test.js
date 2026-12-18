@@ -99,3 +99,17 @@ test('nome do dia', () => {
   assert.equal(c.nomeDoDia('2026-12-17', QUARTA_15H), 'Amanhã (17/12)');
   assert.equal(c.nomeDoDia('2026-12-19', QUARTA_15H), 'Sábado (19/12)');
 });
+
+test('agenda: horários livres descontam as vagas já pedidas', () => {
+  const agenda = [{ servico: 'Mesa', dia_semana: 3, hora_inicio: '19:00', hora_fim: '21:00', intervalo_min: 30, capacidade: 10 }];
+  const base = { servico: 'mesa', dia: '2026-12-16', minimo: c.lerLocal('2026-12-16T15:00'), vagas: 4 };
+  const horas = (opcoes) => c.horariosDaAgenda(agenda, { ...base, ...opcoes }).map((h) => h.slice(11));
+  assert.deepEqual(horas(), ['19:00', '19:30', '20:00', '20:30'], 'o último termina às 21h');
+  assert.deepEqual(horas({ ocupadas: [{ servico: 'Mesa', quando: '2026-12-16T19:00', vagas: 7 }] }), ['19:30', '20:00', '20:30'], 'sobram 3 lugares, não cabem 4');
+  assert.deepEqual(horas({ ocupadas: [{ servico: 'Mesa', quando: '2026-12-16T19:00', vagas: 6 }] }), ['19:00', '19:30', '20:00', '20:30'], 'sobram 4: cabe');
+  assert.deepEqual(horas({ minimo: c.lerLocal('2026-12-16T19:45') }), ['20:00', '20:30'], 'antecedência');
+  assert.deepEqual(horas({ feriados: ['2026-12-16'] }), []);
+  assert.deepEqual(horas({ dia: '2026-12-17' }), [], 'quinta não tem agenda');
+  assert.deepEqual(c.diasDaAgenda(agenda, base), ['2026-12-16', '2026-12-23', '2026-12-30', '2027-01-06', '2027-01-13', '2027-01-20', '2027-01-27']);
+  assert.deepEqual(c.servicosDaAgenda([...agenda, { ...agenda[0], servico: 'Corte' }, agenda[0]]), ['Mesa', 'Corte']);
+});

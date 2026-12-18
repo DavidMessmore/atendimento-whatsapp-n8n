@@ -108,7 +108,7 @@ Os workflows **nunca** falam direto com o Sheets ou com o Postgres. Eles chamam 
 | `dados.listar_itens(categoria)` | itens da categoria |
 | `dados.buscar_item(id)` | um item |
 | `dados.respostas_frequentes()` | perguntas e respostas fixas |
-| `dados.horarios_livres(servico, data)` | para reserva/agendamento |
+| `dados.horarios_livres()` | para reserva/agendamento: a agenda e as vagas já pedidas; quem calcula os horários é o motor *(Fase 6)* |
 | `dados.salvar_solicitacao(...)` | grava a solicitação |
 
 Assim, para um cliente novo: **se ele usa planilha**, aponta para a planilha dele; **se tem banco**, implementa o mesmo contrato no banco dele; **se não tem nada**, usa o Postgres do projeto e importa os dados dele (script `scripts/importar-catalogo.ps1` lendo CSV/Excel).
@@ -149,6 +149,9 @@ Fluxo do modo **pedido**:
 8. O responsável aceita/recusa no próprio WhatsApp → o cliente recebe a resposta e o status muda.
 
 Modo **reserva/agendamento**: serviço (ou "mesa para quantas pessoas") → dia (próximos 7 dias com vaga) → horário livre (pela `agenda`, descontando as solicitações já confirmadas) → nome → resumo → confirmar → mesmo caminho dos passos 7 e 8.
+- **Como ficou na Fase 6:** 6 mensagens só com toques, ou 4 escrevendo tudo de uma vez (`4 pessoas, sábado 20h`). O nome vem do perfil do WhatsApp; o bot só pergunta se ele não vier. As solicitações **esperando resposta também seguram a vaga**, não só as confirmadas. A vaga é conferida de novo no "Enviar".
+- **Limites conhecidos:** cada horário conta só as próprias vagas (uma reserva das 20h não ocupa as 20h30) e serviços diferentes não dividem vagas. Dois clientes que enviem no mesmo instante podem pedir a mesma última vaga; a equipe decide.
+- **Corrigido na Fase 6:** a página de resultado da equipe ficava em branco quando a linha da solicitação não existia mais na planilha.
 
 Outros:
 - **Ver cardápio completo** (só se `cardapio_url` existir): envia o link com uma frase curta. Para catálogos grandes, o perfil pode desligar o pedido dentro do chat e deixar só o link + dúvidas + atendente.
@@ -255,7 +258,7 @@ Documentar em `docs/IMPLANTACAO.md`:
 | **3. Adaptador Google Sheets** | `DATA_SOURCE=sheets` com a planilha modelo | trocar a fonte e repetir o pedido |
 | **4. WhatsApp real** | túnel + Cloud API (número de teste da Meta) + botões e listas | usar pelo celular |
 | **5. Responsável** | avisos com Aceitar/Recusar pelo `AVISOS_CANAL` (8.1 f), modo atendente, `#bot`, resumo diário com contador de custo (8.1 g) | aceitar um pedido pelo simulador e pelo link do e-mail *(feito: e-mail e Meta simulados)* |
-| **6. Reserva/agendamento** | perfil `restaurante` (reserva) e `salao` (agendamento) | reservar uma mesa |
+| **6. Reserva/agendamento** | perfil `restaurante` (reserva) e `salao` (agendamento) | reservar uma mesa *(feito)* |
 | **7. Perfil cosméticos + roteiros** | 3º perfil + *Ver cardápio* pelo link (8.1 d) + `testar-roteiros.ps1` com os 3 perfis | rodar o placar |
 | **8. Implantação** | perfil `prod` (Caddy) + `docs/IMPLANTACAO.md` | revisão do passo a passo |
 | **9. Portfólio** | README (inglês e português) com o comparativo dos planos, diagrama, licença MIT, nada pessoal | revisão final |

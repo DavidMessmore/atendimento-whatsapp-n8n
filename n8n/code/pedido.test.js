@@ -7,6 +7,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { decidir, montar, LIMITE } = require('./motor.js');
 const padaria = require('../../config/negocios/padaria/negocio.json');
+const restaurante = require('../../config/negocios/restaurante/negocio.json');
+const salao = require('../../config/negocios/salao/negocio.json');
+
+// A agenda de exemplo de cada perfil, lida do CSV (o mesmo que vai para o banco)
+function agendaDe(perfil) {
+  const [cabecalho, ...linhas] = require('node:fs').readFileSync(require('node:path').join(__dirname, `../../dados/exemplos/${perfil}/agenda.csv`), 'utf8').trim().split(/\r?\n/);
+  const colunas = cabecalho.split(',');
+  return linhas.map((linha) => Object.fromEntries(linha.split(',').map((valor, i) => [colunas[i], /^\d+$/.test(valor) ? Number(valor) : valor])));
+}
 
 const placar = [];
 let roteiroAtual;
@@ -37,7 +46,7 @@ const RESPOSTAS = [{ pergunta_curta: 'Horário', resposta: 'Das 6h às 20h.' }, 
 
 // Um cliente de mentira: guarda a sessão entre as mensagens, como o n8n faz.
 // "perfil" é o nome do WhatsApp, que a Meta manda junto com cada mensagem.
-function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padaria, perfil = 'Maria Teste', canal } = {}) {
+function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padaria, perfil = 'Maria Teste', canal, agenda = [] } = {}) {
   const conversa = { mensagens: 0 };
   roteiroAtual.conversas.push(conversa);
   const cliente = {
@@ -46,6 +55,8 @@ function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padari
     sessao: null,
     catalogo: [item('PAO', 'Pão de queijo', 4.5), item('SUCO', 'Suco de laranja', 9), item('BOLO', 'Bolo de aniversário', 75, { unidade: 'kg', antecedencia_horas: 48 }), item('FRANCES', 'Pão francês', 0.9)],
     solicitacoes: [],
+    agenda,
+    ocupadas: [], // vagas já pedidas: [{ servico, quando, vagas }]
     enviar(mensagem) {
       const entrada = { telefone: '5500900000001', mensagem: { nome_perfil: perfil, canal, ...mensagem }, sessao: cliente.sessao, agora: cliente.agora };
       const decisao = decidir(entrada);
@@ -54,8 +65,9 @@ function novoCliente({ agora = '2026-12-16T15:00:00.000-03:00', negocio = padari
         listar_itens: cliente.catalogo.filter((i) => i.disponivel),
         listar_categorias: [{ categoria: 'Pães' }],
         respostas_frequentes: RESPOSTAS,
+        horarios_livres: cliente.agenda,
       }[decisao.consulta] ?? [];
-      const saida = JSON.parse(JSON.stringify(montar(entrada, { decisao, dados, negocio: cliente.negocio })));
+      const saida = JSON.parse(JSON.stringify(montar(entrada, { decisao, dados, negocio: cliente.negocio, ocupadas: cliente.ocupadas })));
       cliente.saida = saida;
       if (saida.respostas.length === 0) return cliente; // silêncio: uma pessoa atende
       conferirLimites(saida.respostas);
@@ -359,4 +371,132 @@ roteiro('atendente: bot fica quieto, mas o cliente volta escrevendo menu', () =>
 roteiro('pedido guarda de onde veio', () => {
   const c = ateOResumo({ canal: 'simulador' });
   assert.equal(c.clicar('Enviar p/ retirada').solicitacoes[0].canal, 'simulador');
+});
+
+// ---------- Reserva de mesa (restaurante) ----------
+// 2026-12-16 é uma quarta. O restaurante reserva com 2 horas de antecedência.
+
+const noRestaurante = (opcoes) => novoCliente({ negocio: restaurante, agenda: agendaDe('restaurante'), ...opcoes });
+const titulos = (c) => c.opcoes.map((o) => o.titulo);
+
+roteiro('reserva de mesa só com toques', { maximo: 6 }, () => {
+  const c = noRestaurante().clicar('Reservar mesa');
+  assert.match(c.texto, /Para quantas pessoas\?/);
+  c.clicar('4 pessoas');
+  assert.deepEqual(titulos(c), ['Hoje (16/12)', 'Amanhã (17/12)', 'Sexta (18/12)', 'Sábado (19/12)', 'Domingo (20/12)', 'Terça (22/12)', 'Quarta (23/12)'], 'segunda fechado');
+  c.clicar('Amanhã (17/12)');
+  assert.equal(c.opcoes[0].titulo, '19:00');
+  c.clicar('20:00');
+  assert.match(c.texto, /Confira a sua reserva\*\n\n🍽️ Mesa para 4 pessoas\n👤 Nome: Maria Teste\n🕒 Quando: Amanhã \(17\/12\), às 20:00/);
+  assert.equal(c.solicitacoes.length, 0, 'nada é gravado antes de enviar');
+  c.clicar('Enviar reserva');
+  assert.match(c.texto, /Recebemos o seu pedido de reserva![\s\S]*A reserva só vale depois dessa confirmação/);
+  assert.deepEqual(c.solicitacoes, [{
+    tipo: 'reserva', telefone: '5500900000001', nome: 'Maria Teste',
+    itens_json: [{ servico: 'Mesa', nome: 'Mesa para 4 pessoas', quantidade: 1, vagas: 4, pessoas: 4 }],
+    total: null, entrega_tipo: null, endereco: null, data_hora_desejada: '2026-12-17T20:00:00-03:00',
+    origem: 'basico', canal: 'whatsapp', observacoes: null,
+  }]);
+  assert.equal(c.sessao.carrinho.reserva, undefined);
+});
+
+roteiro('reserva escrita de uma vez', { maximo: 4 }, () => {
+  const c = noRestaurante().clicar('Reservar mesa').escrever('4 pessoas, sábado 20h');
+  assert.match(c.texto, /Mesa para 4 pessoas[\s\S]*Sábado \(19\/12\), às 20:00/);
+  assert.equal(c.clicar('Enviar reserva').solicitacoes[0].data_hora_desejada, '2026-12-19T20:00:00-03:00');
+});
+
+roteiro('horário lotado não aparece e não é aceito', () => {
+  const c = noRestaurante();
+  c.ocupadas = [{ servico: 'Mesa', quando: '2026-12-17T20:00', vagas: 28 }]; // quinta tem 30 lugares
+  c.clicar('Reservar mesa', '4 pessoas', 'Amanhã (17/12)');
+  assert.ok(!titulos(c).includes('20:00') && titulos(c).includes('20:30'));
+  c.escrever('20h');
+  assert.match(c.texto, /Esse horário não está livre/);
+  c.clicar('19:30');
+  assert.match(c.texto, /às 19:30/);
+  // Alguém pegou a vaga entre o resumo e o clique: não grava
+  c.ocupadas.push({ servico: 'Mesa', quando: '2026-12-17T19:30', vagas: 30 });
+  c.clicar('Enviar reserva');
+  assert.equal(c.solicitacoes.length, 0);
+  assert.match(c.texto, /Esse horário não está livre/);
+});
+
+roteiro('reserva: limites e voltas', () => {
+  const c = noRestaurante().clicar('Reservar mesa').escrever('20');
+  assert.match(c.texto, /Para mais de 12 pessoas, fale com um atendente/);
+  c.escrever('10').clicar('Sábado (19/12)', 'Outro dia');
+  assert.match(c.texto, /Mesa para 10 pessoas: para qual dia\?/);
+  c.escrever('domingo 12h');
+  assert.match(c.texto, /Domingo \(20\/12\), às 12:00/);
+  c.escrever('Carla Souza'); // no resumo, troca o nome
+  assert.match(c.texto, /Nome: Carla Souza/);
+  c.clicar('Cancelar');
+  assert.equal(c.sessao.carrinho.reserva, undefined);
+});
+
+roteiro('reserva não apaga o carrinho do pedido', () => {
+  const c = novoCliente({ negocio: restaurante, agenda: agendaDe('restaurante') }).clicar('Ver cardápio', 'Pães', 'Pão de queijo').escrever('2', 'menu');
+  c.clicar('Reservar mesa').escrever('2 pessoas, amanhã 21h').clicar('Enviar reserva');
+  assert.equal(c.solicitacoes.length, 1);
+  assert.deepEqual(c.sessao.carrinho.itens, [{ id: 'PAO', qtd: 2 }]);
+});
+
+roteiro('padaria não reserva', () => {
+  const c = novoCliente().id('reservar');
+  assert.match(c.texto, /Não entendi/);
+});
+
+// ---------- Agendamento (salão) ----------
+
+const noSalao = (opcoes) => novoCliente({ negocio: salao, agenda: agendaDe('salao'), ...opcoes });
+
+roteiro('agendamento só com toques', { maximo: 6 }, () => {
+  const c = noSalao();
+  assert.deepEqual(titulos(c), ['Agendar horário', 'Preços e dúvidas', 'Falar com atendente']);
+  c.clicar('Agendar horário');
+  assert.deepEqual(titulos(c), ['Corte feminino', 'Corte masculino', 'Escova', 'Manicure', 'Menu principal']);
+  c.clicar('Corte feminino');
+  assert.equal(c.opcoes[0].titulo, 'Hoje (16/12)', 'ainda dá hoje, 17h');
+  c.clicar('Amanhã (17/12)', '10:00');
+  assert.match(c.texto, /Confira o seu agendamento\*\n\n📅 Corte feminino\n👤 Nome: Maria Teste/);
+  c.clicar('Enviar agendamento');
+  assert.match(c.texto, /O agendamento só vale depois dessa confirmação/);
+  assert.deepEqual(c.solicitacoes[0].itens_json, [{ servico: 'Corte feminino', nome: 'Corte feminino', quantidade: 1, vagas: 1 }]);
+  assert.equal(c.solicitacoes[0].tipo, 'agendamento');
+});
+
+roteiro('agendamento escrito de uma vez', { maximo: 4 }, () => {
+  const c = noSalao().clicar('Agendar horário').escrever('escova sábado 10h');
+  assert.match(c.texto, /📅 Escova[\s\S]*Sábado \(19\/12\), às 10:00/);
+  c.clicar('Enviar agendamento');
+  assert.equal(c.solicitacoes[0].data_hora_desejada, '2026-12-19T10:00:00-03:00');
+});
+
+roteiro('agendamento: serviço com 1 vaga ocupada some da lista', () => {
+  const c = noSalao();
+  c.ocupadas = [{ servico: 'Manicure', quando: '2026-12-17T10:00', vagas: 1 }];
+  c.clicar('Agendar horário', 'Manicure', 'Amanhã (17/12)');
+  assert.ok(!titulos(c).includes('10:00') && titulos(c).includes('11:00'));
+});
+
+roteiro('agendamento sem nome no perfil pergunta o nome', () => {
+  const c = noSalao({ perfil: '' }).clicar('Agendar horário').escrever('manicure amanhã 15h');
+  assert.match(c.texto, /Em qual nome fica o agendamento\?/);
+  c.escrever('Ana');
+  assert.match(c.texto, /Nome: Ana/);
+  assert.equal(c.clicar('Enviar agendamento').solicitacoes[0].nome, 'Ana');
+});
+
+roteiro('agendamento: serviço que não existe', () => {
+  const c = noSalao().clicar('Agendar horário').escrever('massagem');
+  assert.match(c.texto, /Não encontrei esse serviço/);
+});
+
+roteiro('agendamento com muitos serviços: "Ver mais" mostra o resto', () => {
+  const agenda = Array.from({ length: 12 }, (_, i) => ({ ...agendaDe('salao')[0], servico: `Serviço ${i + 1}` }));
+  const c = noSalao({ agenda }).clicar('Agendar horário', 'Ver mais');
+  assert.deepEqual(titulos(c), ['Serviço 9', 'Serviço 10', 'Serviço 11', 'Serviço 12', 'Menu principal']);
+  c.clicar('Serviço 12');
+  assert.match(c.texto, /Serviço 12: para qual dia/);
 });
