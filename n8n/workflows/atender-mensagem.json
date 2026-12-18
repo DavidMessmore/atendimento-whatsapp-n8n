@@ -28,7 +28,7 @@
     },
     {
       "id": "no-2",
-      "name": "Buscar sessão",
+      "name": "Entrar na fila",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
@@ -37,9 +37,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT\n  (SELECT row_to_json(s) FROM sessoes s WHERE telefone = $1) AS sessao,\n  -- Uma pessoa está atendendo? Vale por HORAS_ATENDENTE, depois o bot volta sozinho\n  EXISTS (\n    SELECT 1 FROM atendimento_humano\n    WHERE telefone = $1 AND ativo AND desde > now() - make_interval(hours => $2::int)\n  ) AS humano;",
+        "query": "-- Uma mensagem de cada vez por cliente: duas quase juntas não se atrapalham\nWITH antigas AS (\n  DELETE FROM fila_atendimento WHERE chegou_em < now() - interval '1 hour'\n)\nINSERT INTO fila_atendimento (telefone) VALUES ($1) RETURNING id;",
         "options": {
-          "queryReplacement": "={{ [$json.telefone, Number($env.HORAS_ATENDENTE) || 12] }}"
+          "queryReplacement": "={{ [$json.telefone] }}"
         }
       },
       "credentials": {
@@ -51,11 +51,105 @@
     },
     {
       "id": "no-3",
+      "name": "Tem alguém na frente?",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Depois de 30 segundos, quem está na frente deu erro no caminho: não conta mais\nSELECT CASE WHEN EXISTS (\n  SELECT 1 FROM fila_atendimento\n  WHERE telefone = $1 AND id < $2 AND chegou_em > now() - interval '30 seconds'\n) THEN 'sim' ELSE 'não' END AS tem;",
+        "options": {
+          "queryReplacement": "={{ [$('Quando for chamado').first().json.telefone, $('Entrar na fila').first().json.id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-4",
+      "name": "É a vez dela?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.tem }}",
+              "rightValue": "não",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-5",
+      "name": "Esperar 1 segundo",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "amount": 1,
+        "unit": "seconds"
+      },
+      "webhookId": "fila-atendimento"
+    },
+    {
+      "id": "no-6",
+      "name": "Buscar sessão",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  (SELECT row_to_json(s) FROM sessoes s WHERE telefone = $1) AS sessao,\n  -- Uma pessoa está atendendo? Vale por HORAS_ATENDENTE, depois o bot volta sozinho\n  EXISTS (\n    SELECT 1 FROM atendimento_humano\n    WHERE telefone = $1 AND ativo AND desde > now() - make_interval(hours => $2::int)\n  ) AS humano;",
+        "options": {
+          "queryReplacement": "={{ [$('Quando for chamado').first().json.telefone, Number($env.HORAS_ATENDENTE) || 12] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-7",
       "name": "Ler perfil do negócio",
       "type": "n8n-nodes-base.readWriteFile",
       "typeVersion": 1,
       "position": [
-        440,
+        1320,
         0
       ],
       "parameters": {
@@ -64,12 +158,12 @@
       }
     },
     {
-      "id": "no-4",
+      "id": "no-8",
       "name": "Perfil em JSON",
       "type": "n8n-nodes-base.extractFromFile",
       "typeVersion": 1,
       "position": [
-        660,
+        1540,
         0
       ],
       "parameters": {
@@ -79,12 +173,12 @@
       }
     },
     {
-      "id": "no-5",
+      "id": "no-9",
       "name": "1. Decidir",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        880,
+        1760,
         0
       ],
       "parameters": {
@@ -92,12 +186,12 @@
       }
     },
     {
-      "id": "no-6",
+      "id": "no-10",
       "name": "Precisa de dados?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1100,
+        1980,
         0
       ],
       "parameters": {
@@ -125,12 +219,12 @@
       }
     },
     {
-      "id": "no-7",
+      "id": "no-11",
       "name": "Buscar dados",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        1320,
+        2200,
         -160
       ],
       "parameters": {
@@ -192,12 +286,12 @@
       }
     },
     {
-      "id": "no-8",
+      "id": "no-12",
       "name": "2. Montar resposta",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1540,
+        2420,
         0
       ],
       "parameters": {
@@ -205,12 +299,12 @@
       }
     },
     {
-      "id": "no-9",
+      "id": "no-13",
       "name": "Confirmou um pedido?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        1760,
+        2640,
         0
       ],
       "parameters": {
@@ -239,12 +333,12 @@
       }
     },
     {
-      "id": "no-10",
+      "id": "no-14",
       "name": "Salvar solicitação",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        1980,
+        2860,
         -160
       ],
       "parameters": {
@@ -306,12 +400,12 @@
       }
     },
     {
-      "id": "no-11",
+      "id": "no-15",
       "name": "Avisar a equipe do pedido",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        2200,
+        3080,
         -160
       ],
       "parameters": {
@@ -415,19 +509,19 @@
       }
     },
     {
-      "id": "no-12",
+      "id": "no-16",
       "name": "Salvar sessão",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        2420,
+        3300,
         0
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH sessao AS (\n  INSERT INTO sessoes (telefone, estado, carrinho, atualizado_em)\n  VALUES ($1, $2, $3::jsonb, now())\n  ON CONFLICT (telefone) DO UPDATE\n  SET estado = excluded.estado, carrinho = excluded.carrinho, atualizado_em = excluded.atualizado_em\n  RETURNING estado\n), chamou AS (\n  INSERT INTO atendimento_humano (telefone, ativo, desde, motivo)\n  SELECT $1, true, now(), 'pediu atendente' WHERE $4 = 'chamar'\n  ON CONFLICT (telefone) DO UPDATE SET ativo = true, desde = now()\n), liberou AS (\n  UPDATE atendimento_humano SET ativo = false WHERE telefone = $1 AND $4 = 'liberar'\n)\nSELECT estado FROM sessao;",
+        "query": "WITH sessao AS (\n  INSERT INTO sessoes (telefone, estado, carrinho, atualizado_em)\n  VALUES ($1, $2, $3::jsonb, now())\n  ON CONFLICT (telefone) DO UPDATE\n  SET estado = excluded.estado, carrinho = excluded.carrinho, atualizado_em = excluded.atualizado_em\n  RETURNING estado\n), chamou AS (\n  INSERT INTO atendimento_humano (telefone, ativo, desde, motivo)\n  SELECT $1, true, now(), 'pediu atendente' WHERE $4 = 'chamar'\n  ON CONFLICT (telefone) DO UPDATE SET ativo = true, desde = now()\n), liberou AS (\n  UPDATE atendimento_humano SET ativo = false WHERE telefone = $1 AND $4 = 'liberar'\n), saiu AS (\n  DELETE FROM fila_atendimento WHERE id = $5  -- libera a próxima mensagem deste cliente\n)\nSELECT estado FROM sessao;",
         "options": {
-          "queryReplacement": "={{ (({ telefone, estado, carrinho }, atendente) => [telefone, estado, JSON.stringify(carrinho), atendente ?? ''])($('2. Montar resposta').first().json.nova_sessao, $('2. Montar resposta').first().json.atendente) }}"
+          "queryReplacement": "={{ (({ telefone, estado, carrinho }, atendente) => [telefone, estado, JSON.stringify(carrinho), atendente ?? '', $('Entrar na fila').first().json.id])($('2. Montar resposta').first().json.nova_sessao, $('2. Montar resposta').first().json.atendente) }}"
         }
       },
       "credentials": {
@@ -438,12 +532,12 @@
       }
     },
     {
-      "id": "no-13",
+      "id": "no-17",
       "name": "Chamou atendente?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2640,
+        3520,
         0
       ],
       "parameters": {
@@ -471,12 +565,12 @@
       }
     },
     {
-      "id": "no-14",
+      "id": "no-18",
       "name": "Avisar a equipe do atendente",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        2860,
+        3740,
         -160
       ],
       "parameters": {
@@ -580,12 +674,12 @@
       }
     },
     {
-      "id": "no-15",
+      "id": "no-19",
       "name": "Devolver respostas",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
-        3080,
+        3960,
         0
       ],
       "parameters": {
@@ -595,18 +689,18 @@
       }
     },
     {
-      "id": "no-16",
-      "name": "Nota 16",
+      "id": "no-20",
+      "name": "Nota 20",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
         -20,
-        -500
+        -520
       ],
       "parameters": {
-        "content": "## atender-mensagem\nO caminho comum de **toda** mensagem, do simulador ou do WhatsApp:\n\n1. Busca onde a conversa parou (a sessão).\n2. **Decidir**: o que o cliente quer? Busca só os dados necessários.\n3. **Montar resposta**: textos, listas e botões.\n4. Se o cliente confirmou, grava o pedido e avisa a equipe. Guarda a sessão nova.\n\nO código dos nós 1 e 2 vem de `n8n/code/` (`motor.js`, `leitura.js` e `calculos.js`).\n\n- O pedido é gravado **antes** da sessão: se der erro, o cliente não perde o carrinho.\n- Os avisos à equipe saem **sem esperar**: e-mail lento não atrasa a resposta ao cliente.\n- Com uma pessoa atendendo, o bot fica em silêncio (o cliente volta escrevendo *menu*).",
+        "content": "## atender-mensagem\nO caminho comum de **toda** mensagem, do simulador ou do WhatsApp:\n\n0. **Fila**: se o mesmo cliente mandou duas mensagens quase juntas, a segunda espera.\n1. Busca onde a conversa parou (a sessão).\n2. **Decidir**: o que o cliente quer? Busca só os dados necessários.\n3. **Montar resposta**: textos, listas e botões.\n4. Se o cliente confirmou, grava o pedido e avisa a equipe. Guarda a sessão nova.\n\nO código dos nós 1 e 2 vem de `n8n/code/` (`motor.js`, `leitura.js` e `calculos.js`).\n\n- O pedido é gravado **antes** da sessão: se der erro, o cliente não perde o carrinho.\n- Os avisos à equipe saem **sem esperar**: e-mail lento não atrasa a resposta ao cliente.\n- Com uma pessoa atendendo, o bot fica em silêncio (o cliente volta escrevendo *menu*).",
         "width": 700,
-        "height": 440
+        "height": 460
       }
     }
   ],
@@ -615,7 +709,58 @@
       "main": [
         [
           {
+            "node": "Entrar na fila",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Entrar na fila": {
+      "main": [
+        [
+          {
+            "node": "Tem alguém na frente?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tem alguém na frente?": {
+      "main": [
+        [
+          {
+            "node": "É a vez dela?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "É a vez dela?": {
+      "main": [
+        [
+          {
             "node": "Buscar sessão",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Esperar 1 segundo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar 1 segundo": {
+      "main": [
+        [
+          {
+            "node": "Tem alguém na frente?",
             "type": "main",
             "index": 0
           }

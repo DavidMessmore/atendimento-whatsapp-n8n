@@ -1,0 +1,11 @@
+# Porteiro do servidor. O Caddy pede e renova o certificado HTTPS sozinho,
+# desde que o domínio aponte para este servidor e as portas 80 e 443 abram.
+{
+	admin off
+}
+
+import rotas.caddy
+
+{$DOMINIO} {
+	import rotas
+}

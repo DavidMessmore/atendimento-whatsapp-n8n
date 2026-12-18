@@ -14,6 +14,9 @@
 /dados/*
 !/dados/exemplos/
 
+# Backups do servidor (têm dados de clientes)
+/backups/
+
 # Arquivos temporários
 *.tmp
 *.log

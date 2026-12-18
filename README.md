@@ -2,7 +2,7 @@
 
 Bot de atendimento por menus para pequenos negócios, feito com n8n e Postgres. **Não usa IA.** Para atender outro negócio, trocam-se a configuração e os dados, não os workflows.
 
-> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido), 3 (Google Sheets), 4 (WhatsApp), 5 (Avisos à equipe), 6 (Reserva e agendamento) e 7 (Blocos que ligam e desligam)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
+> Em construção: **Fases 0 (Base), 1 (Motor + simulador), 2 (Carrinho e pedido), 3 (Google Sheets), 4 (WhatsApp), 5 (Avisos à equipe), 6 (Reserva e agendamento), 7 (Blocos que ligam e desligam) e 8 (Servidor)** prontas. O plano completo está em [docs/specs](docs/specs/SPEC-1-plano-basico.md).
 
 ## Como ligar (Windows)
 
@@ -19,6 +19,8 @@ Abra <http://localhost:5680>. Na primeira vez o n8n pede para criar uma conta de
 ```powershell
 .\scripts\n8n-import.ps1
 ```
+
+Para instalar no servidor (VPS) de um cliente, veja [docs/IMPLANTACAO.md](docs/IMPLANTACAO.md). O projeto é o mesmo; muda só a configuração.
 
 ## Como testar o atendimento
 
@@ -61,6 +63,7 @@ Tudo foi testado localmente, no Docker, sem usar nenhuma conta comercial:
 
 - **Testes automáticos do motor** (`node --test n8n/code/*.test.js`): transições do menu, cálculo do total e da taxa, horários, links assinados e roteiros de conversa que contam as mensagens do bot.
 - **Testes de ponta a ponta** com o n8n de verdade e serviços simulados que seguem os formatos da documentação oficial: a WhatsApp Cloud API (mensagens, botões, listas, assinatura e erros), um servidor de e-mail (SMTP) e um webhook no formato do Slack.
+- **Versão do servidor**: HTTPS (com certificado local), bloqueio do que não é público, backup, restauração e atualização, tudo em Docker no PC. Ainda não foi instalada em um VPS de verdade.
 - **Google Sheets**: catálogo, dúvidas e pedidos testados com uma planilha real; a agenda, com uma API do Google simulada.
 
 Cada cliente conecta a própria conta do WhatsApp, o próprio e-mail e a própria planilha pelo `.env`.
@@ -204,6 +207,7 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 - O carrinho guarda só o item e a quantidade. Preço, taxa e total são calculados na hora com o catálogo atual. Se algo mudar antes do "Confirmar", o cliente vê o resumo de novo.
 - O horário respeita a maior `antecedencia_horas` do carrinho, o funcionamento e os feriados. Sem encomenda, vale `entrega.preparo_minutos`.
 - O pedido nasce como `aguardando_confirmacao`: quem confirma é uma pessoa.
+- Mensagens quase juntas do mesmo cliente são atendidas uma de cada vez, então nada some do carrinho.
 - 30 minutos sem mensagem e a sessão expira, com o carrinho junto.
 
 ## Regras da reserva e do agendamento
@@ -247,6 +251,8 @@ As regras completas estão na seção 8.1 do [SPEC 1](docs/specs/SPEC-1-plano-ba
 | `abrir-whatsapp.ps1 [-Fechar]` | Abre (ou fecha) o túnel e avisa o endereço à Meta |
 | `n8n-import.ps1` | Leva `n8n/workflows/*.json` para o n8n e publica (**substitui** os de mesmo id) |
 | `n8n-export.ps1` | Salva os workflows do n8n em `n8n/workflows/` |
+| `apagar-cliente.ps1 <telefone>` | Apaga os dados pessoais de um cliente (LGPD). Não tem volta |
+| `vps.sh` | Todos os comandos do servidor Linux. Veja [docs/IMPLANTACAO.md](docs/IMPLANTACAO.md) |
 
 ## Dados do negócio
 

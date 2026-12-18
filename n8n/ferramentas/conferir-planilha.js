@@ -2,42 +2,11 @@
 // Uso: node conferir-planilha.js <id da planilha>   (a chave .json vem pela entrada)
 //
 // Só lê: não muda nada na planilha. Termina com erro se algo impedir o uso.
-const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { parar, pedir, entrar } = require('./google-api.js');
 const { lerCatalogo, lerRespostas } = require('../code/planilha.js');
 
 const COLUNAS_DE_SOLICITACOES = ['id', 'criada_em', 'tipo', 'telefone', 'nome', 'itens', 'itens_json', 'total', 'entrega_tipo', 'endereco', 'data_hora_desejada', 'status', 'origem', 'observacoes'];
-
-function parar(mensagem) {
-  console.error(`\nPROBLEMA: ${mensagem}\n`);
-  process.exit(1);
-}
-
-async function pedir(url, opcoes) {
-  const resposta = await fetch(url, { ...opcoes, signal: AbortSignal.timeout(20000) })
-    .catch((erro) => parar(`sem conexão com o Google (${erro.cause?.code ?? erro.message}).`));
-  return { status: resposta.status, corpo: await resposta.json().catch(() => ({})) };
-}
-
-// Prova para o Google que somos a conta de serviço, assinando com a chave
-async function entrar({ client_email, private_key }) {
-  const parte = (objeto) => Buffer.from(JSON.stringify(objeto)).toString('base64url');
-  const agora = Math.floor(Date.now() / 1000);
-  const conteudo = `${parte({ alg: 'RS256', typ: 'JWT' })}.${parte({
-    iss: client_email,
-    scope: 'https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/drive.metadata.readonly',
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: agora,
-    exp: agora + 600,
-  })}`;
-  const assinatura = crypto.sign('RSA-SHA256', Buffer.from(conteudo), private_key).toString('base64url');
-  const { status, corpo } = await pedir('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${conteudo}.${assinatura}` }),
-  });
-  if (status !== 200) parar(`o Google recusou a chave (${corpo.error_description ?? status}). Crie uma chave nova.`);
-  return { headers: { Authorization: `Bearer ${corpo.access_token}` } };
-}
 
 function explicar({ status, corpo }, email) {
   const { message = '', details = [] } = corpo.error ?? {};
@@ -59,7 +28,7 @@ async function principal() {
   if (chave.type !== 'service_account' || !chave.private_key) parar('este JSON não é a chave de uma conta de serviço.');
   const { client_email: email } = chave;
   const id = encodeURIComponent(process.argv[2]);
-  const acesso = await entrar(chave);
+  const acesso = await entrar(chave, ['spreadsheets.readonly', 'drive.metadata.readonly']);
 
   const arquivo = await pedir(`https://www.googleapis.com/drive/v3/files/${id}?fields=name,mimeType,capabilities/canEdit&supportsAllDrives=true`, acesso);
   if (arquivo.status !== 200) explicar(arquivo, email);

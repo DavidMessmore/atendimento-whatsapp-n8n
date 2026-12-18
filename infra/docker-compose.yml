@@ -3,7 +3,10 @@
 #
 # O túnel só liga com scripts\abrir-whatsapp.ps1. Ele aponta para o "porteiro",
 # que só deixa passar /webhook/whatsapp: o editor do n8n e o simulador nunca
-# ficam na internet. O HTTPS do servidor entra na Fase 8.
+# ficam na internet.
+#
+# Este arquivo vale para o PC e para o servidor. O que muda no servidor
+# (domínio, HTTPS, backup) está em docker-compose.vps.yml.
 name: atendimento-whatsapp
 
 services:
@@ -92,8 +95,9 @@ services:
     image: caddy:2.11.9-alpine
     profiles: [tunnel]
     depends_on: [n8n]
+    command: caddy run --config /etc/caddy/Caddyfile.tunel --adapter caddyfile
     volumes:
-      - ./caddy/Caddyfile.tunel:/etc/caddy/Caddyfile:ro
+      - ./caddy:/etc/caddy:ro
 
   cloudflared:
     image: cloudflare/cloudflared:2026.12.1

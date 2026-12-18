@@ -1,0 +1,18 @@
+# O que a internet pode acessar. Vale para o túnel do PC e para o servidor.
+# O editor do n8n, o painel e o simulador ficam de fora, sempre.
+(rotas) {
+	# O WhatsApp da Meta e a página de Aceitar/Recusar (só abre com link assinado)
+	@webhook {
+		method GET POST
+		path /webhook/whatsapp /webhook/responsavel
+	}
+	handle @webhook {
+		request_body {
+			max_size 4MB
+		}
+		reverse_proxy n8n:5678
+	}
+	handle {
+		respond 404
+	}
+}

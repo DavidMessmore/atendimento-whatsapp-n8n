@@ -27,7 +27,7 @@ Para começar, copie a pasta do exemplo mais parecido (`padaria`, `restaurante` 
 .\scripts\trocar-perfil.ps1 nome-da-pasta
 ```
 
-As pastas de clientes reais ficam fora do Git automaticamente.
+As pastas de clientes reais ficam fora do Git automaticamente. Para instalar no servidor do cliente, siga [IMPLANTACAO.md](IMPLANTACAO.md).
 
 ## 3. Ligar e desligar blocos
 

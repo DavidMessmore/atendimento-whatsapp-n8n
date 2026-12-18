@@ -79,6 +79,14 @@ CREATE TABLE IF NOT EXISTS atendimento_humano (
   motivo    text
 );
 
+-- Fila por cliente: a mensagem seguinte só é atendida quando a anterior termina
+CREATE TABLE IF NOT EXISTS fila_atendimento (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  telefone   text NOT NULL,
+  chegou_em  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fila_atendimento_telefone_idx ON fila_atendimento (telefone, id);
+
 -- Respostas para quem está no simulador e chegaram depois (ex.: a equipe
 -- aceitou o pedido). A tela do simulador busca e apaga.
 CREATE TABLE IF NOT EXISTS caixa_simulador (

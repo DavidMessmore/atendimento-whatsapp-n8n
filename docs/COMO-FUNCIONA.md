@@ -40,13 +40,14 @@ Siga só a linha de cima: **POST simular** recebe a mensagem, **Conferir pedido*
 
 ### 2. `atender-mensagem` (o mais importante)
 
-1. **Buscar sessão**: onde esta conversa parou? O carrinho fica aqui.
-2. **Ler perfil do negócio**: nome, horários e taxas da padaria, do restaurante ou do salão.
-3. **1. Decidir**: o que o cliente quer?
-4. **Precisa de dados?** Se sim, **Buscar dados** chama o workflow `dados`.
-5. **2. Montar resposta**: escreve o texto e os botões.
-6. **Confirmou um pedido?** Se sim, grava e avisa a equipe.
-7. **Salvar sessão** e **Devolver respostas**.
+1. **Entrar na fila**: se o mesmo cliente mandou duas mensagens quase juntas, a segunda espera a primeira terminar. Sem isso, um item do carrinho podia sumir. Clientes diferentes não esperam uns pelos outros.
+2. **Buscar sessão**: onde esta conversa parou? O carrinho fica aqui.
+3. **Ler perfil do negócio**: nome, horários e taxas da padaria, do restaurante ou do salão.
+4. **1. Decidir**: o que o cliente quer?
+5. **Precisa de dados?** Se sim, **Buscar dados** chama o workflow `dados`.
+6. **2. Montar resposta**: escreve o texto e os botões.
+7. **Confirmou um pedido?** Se sim, grava e avisa a equipe.
+8. **Salvar sessão** (e sair da fila) e **Devolver respostas**.
 
 Os dois nós numerados são os que pensam. São código com regras fixas, sem IA. O original fica em `n8n/code/`, com testes.
 

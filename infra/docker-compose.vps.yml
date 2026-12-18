@@ -1,0 +1,61 @@
+# O que muda no servidor do cliente. É somado ao docker-compose.yml, que é o
+# mesmo do PC. Use o scripts/vps.sh: ele junta os dois.
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }   # sem isto, os logs enchem o disco
+
+services:
+  postgres:
+    logging: *logs
+
+  n8n:
+    logging: *logs
+    environment:
+      N8N_WEBHOOK_URL: https://${DOMINIO:?defina no .env}
+      N8N_PROXY_HOPS: 1                  # o porteiro fica na frente do n8n
+      EXECUTIONS_DATA_MAX_AGE: 168       # guarda o histórico por 7 dias (tem dados de clientes)
+
+  entrada:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on:
+      n8n:
+        condition: service_healthy
+    environment:
+      DOMINIO: ${DOMINIO}
+    command: caddy run --config /etc/caddy/Caddyfile.vps --adapter caddyfile
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy_data:/data                 # certificados
+    logging: *logs
+
+  # Todo dia, a partir das 3h: uma cópia dos dois bancos em backups/
+  backup:
+    image: pgvector/pgvector:1.0.0-pg17
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TZ: ${TZ:-America/Bahia}
+      DIAS_DE_BACKUP: ${DIAS_DE_BACKUP:-14}
+    entrypoint: ["bash", "/backup/backup.sh"]
+    volumes:
+      - ./backup:/backup:ro
+      - ../backups:/backups
+    healthcheck:
+      # Fica "unhealthy" se o último backup tiver mais de 30 horas
+      test: ["CMD-SHELL", "find /backups -name 'app-*.dump' -mmin -1800 | grep -q ."]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    logging: *logs
+
+volumes:
+  caddy_data:

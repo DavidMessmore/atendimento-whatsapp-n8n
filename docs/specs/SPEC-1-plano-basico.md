@@ -182,7 +182,7 @@ Roteiro de leitura: [docs/COMO-FUNCIONA.md](../COMO-FUNCIONA.md).
 
 1. **`whatsapp-entrada`:** webhook da Meta (com verificação), ignora status, deduplica, checa modo humano, chama o **motor do menu** e envia a resposta.
    - **Como ficou na Fase 4:** são dois. O `whatsapp-entrada` recebe e confere a **assinatura** da Meta (`WHATSAPP_APP_SECRET`); o `whatsapp-responder` cuida de cada mensagem. Cliente com nome de usuário pode vir **sem telefone**: aí o código de usuário da Meta faz o papel do telefone. Se algo falhar, o cliente recebe um "tente de novo".
-   - **Limitação conhecida:** duas mensagens do mesmo cliente com menos de uns 3 segundos entre elas podem ser atendidas ao mesmo tempo, e uma não ver o que a outra mudou no carrinho. Resolver antes da implantação (Fase 8).
+   - **Fila por cliente (Fase 8):** mensagens quase juntas do mesmo cliente são atendidas uma de cada vez, pela tabela `fila_atendimento`. Se uma falhar no caminho, a próxima espera no máximo 30 segundos.
 2. **`motor-menu`** (sub-workflow): recebe `{telefone, mensagem, sessao}` e devolve `{respostas[], nova_sessao}`. É uma **máquina de estados** com a lógica em nós *Code* cujo código fica em `n8n/code/` **com testes**. É chamado pelos dois canais abaixo.
 3. **`simulador`:** `POST /webhook/simular` com `{telefone, texto | id_do_botao}` → mesma lógica, devolve JSON. É assim que quase tudo é testado, sem WhatsApp.
 4. **`responsavel`:** trata as respostas do responsável (Aceitar/Recusar, `#bot`).
@@ -255,7 +255,7 @@ Roteiro de leitura: [docs/COMO-FUNCIONA.md](../COMO-FUNCIONA.md).
 
 Documentar em `docs/IMPLANTACAO.md`:
 1. Contratar um VPS Linux pequeno **em nome do cliente**; instalar Docker.
-2. Domínio ou subdomínio apontando para o VPS; subir com o perfil `prod` (Caddy + HTTPS).
+2. Domínio ou subdomínio apontando para o VPS; subir com `scripts/vps.sh` (Caddy + HTTPS, em `infra/docker-compose.vps.yml`).
 3. Criar o perfil do negócio (`config/negocios/<cliente>/`) e conectar os dados: a planilha dele, o banco dele, ou importar para o Postgres.
 4. WhatsApp: conta comercial do cliente no Meta Business, número verificado, app na Meta, webhook apontando para o domínio.
 5. Rodar os roteiros de teste com o perfil do cliente antes de ligar.
@@ -275,7 +275,7 @@ Documentar em `docs/IMPLANTACAO.md`:
 | **5. Responsável** | avisos com Aceitar/Recusar pelo `AVISOS_CANAL` (8.1 f), modo atendente, `#bot`, resumo diário com contador de custo (8.1 g) | aceitar um pedido pelo simulador e pelo link do e-mail *(feito: e-mail e Meta simulados)* |
 | **6. Reserva/agendamento** | perfil `restaurante` (reserva) e `salao` (agendamento) | reservar uma mesa *(feito)* |
 | **7. Blocos** | `modos` liga e desliga cada bloco de verdade + `docs/PERSONALIZAR.md` *(trocada em 18/12/2026, decisão do autor: sem perfil de cosméticos e sem gerador de perfil; canais extras e pagamento dependem de cada cliente)* | ligar e desligar blocos no simulador *(feito)* |
-| **8. Implantação** | perfil `prod` (Caddy) + `docs/IMPLANTACAO.md` | revisão do passo a passo |
+| **8. Implantação** *(feito)* | `docker-compose.vps.yml` (Caddy + backup diário), `scripts/vps.sh`, `apagar-cliente`, fila por cliente e `docs/IMPLANTACAO.md` | revisão do passo a passo |
 | **9. Portfólio** | README (inglês e português) com o comparativo dos planos, diagrama, licença MIT, nada pessoal | revisão final |
 
 ---

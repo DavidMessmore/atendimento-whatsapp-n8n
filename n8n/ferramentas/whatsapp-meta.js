@@ -47,7 +47,7 @@ async function conferir(dados) {
   if (venceEm) console.log(`AVISO: este token vence em ${new Date(venceEm * 1000).toLocaleString('pt-BR')}. Depois disso, o bot para de responder até você colar um novo.`);
 }
 
-// O endereço do túnel leva alguns segundos para existir na internet
+// Um endereço novo (túnel ou certificado) leva alguns segundos para funcionar
 async function esperarEndereco(endereco, verificacao) {
   const teste = `${endereco}?${new URLSearchParams({ 'hub.mode': 'subscribe', 'hub.challenge': 'teste', 'hub.verify_token': verificacao })}`;
   for (let i = 0; i < 30; i += 1) {
@@ -55,12 +55,12 @@ async function esperarEndereco(endereco, verificacao) {
     const resposta = await fetch(teste, { signal: AbortSignal.timeout(10000) }).catch(() => null);
     if (resposta?.ok && await resposta.text() === 'teste') return;
   }
-  parar('o túnel abriu, mas o bot não respondeu por ele. Rode de novo.');
+  parar(`o bot não respondeu em ${endereco}. Confira se o endereço abre na internet e rode de novo.`);
 }
 
-async function registrar(tunel) {
+async function registrar(site) {
   const env = process.env;
-  const endereco = `${tunel}${CAMINHO}`;
+  const endereco = `${site}${CAMINHO}`;
   await esperarEndereco(endereco, env.WHATSAPP_VERIFY_TOKEN);
   const app = await acharApp(env.WHATSAPP_ACCESS_TOKEN);
 

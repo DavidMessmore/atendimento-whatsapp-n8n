@@ -1,22 +1,11 @@
-# Porteiro do túnel: para a internet, só existe o endereço do webhook.
+# Porteiro do túnel (PC). Quem cuida do HTTPS é o túnel.
 {
 	admin off
 	auto_https off
 }
 
+import rotas.caddy
+
 :8080 {
-	# O WhatsApp da Meta e a página de Aceitar/Recusar (só abre com link assinado)
-	@webhook {
-		method GET POST
-		path /webhook/whatsapp /webhook/responsavel
-	}
-	handle @webhook {
-		request_body {
-			max_size 4MB
-		}
-		reverse_proxy n8n:5678
-	}
-	handle {
-		respond 404
-	}
+	import rotas
 }
