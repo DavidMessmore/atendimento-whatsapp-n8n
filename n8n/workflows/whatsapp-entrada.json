@@ -50,7 +50,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "// @arquivo whatsapp.js (edite em n8n/code/, não aqui)\n// Tradutor entre a WhatsApp Cloud API (Meta) e o nosso bot.\n// Entrada: o que a Meta manda vira { telefone, mensagem }.\n// Saída: as nossas respostas (texto, botoes, lista) viram o formato da Meta.\n// Formatos conferidos na documentação da Meta em dez/2026.\n\nconst HORAS_DA_JANELA = 24; // depois disso a Meta não deixa responder\nconst SEM_RESPOSTA = ['reaction', 'system', 'unsupported']; // não pedem resposta\n\n// Compara sem parar na primeira diferença, para não dar pistas pelo tempo\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\n// A Meta confere o endereço do webhook mandando um desafio, que devolvemos\n// só se o token for o nosso.\nfunction conferirDesafio(query, token) {\n  const certo = Boolean(token) && query['hub.mode'] === 'subscribe' && iguais(String(query['hub.verify_token'] ?? ''), token);\n  return { certo, desafio: certo ? String(query['hub.challenge'] ?? '') : '' };\n}\n\n// Cada aviso vem assinado com a chave secreta do app. Sem isso, qualquer um\n// que descobrisse o endereço poderia criar pedidos falsos.\nfunction assinaturaCerta(cabecalho, calculada, segredo) {\n  return Boolean(segredo) && iguais(String(cabecalho ?? ''), `sha256=${calculada}`);\n}\n\nfunction lerMensagem(m) {\n  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;\n  if (toque) return { id_do_botao: toque.id };\n  if (m.type === 'text') return { texto: m.text?.body ?? '' };\n  return { nao_suportada: true }; // áudio, foto, figurinha, localização...\n}\n\n// Um aviso pode trazer várias mensagens, ou nenhuma (ex.: \"entregue\", \"lida\")\nfunction lerAviso(aviso, { numeroId, agora }) {\n  const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;\n  const valores = (aviso?.entry ?? [])\n    .flatMap((entrada) => entrada.changes ?? [])\n    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)\n    .map(({ value }) => value);\n\n  return valores.flatMap(({ messages = [], contacts = [] }) => messages\n    .filter((m) => m.id && !SEM_RESPOSTA.includes(m.type) && Number(m.timestamp) > limite)\n    .map((m) => {\n      // Quem usa nome de usuário pode vir sem telefone, só com um código\n      const cliente = m.from ?? m.from_user_id;\n      const contato = contacts.find((c) => c.wa_id === cliente || c.user_id === cliente) ?? contacts[0];\n      return {\n        mensagem_id: m.id,\n        telefone: cliente,\n        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },\n      };\n    })\n    .filter(({ telefone }) => telefone));\n}\n\n// Decide antes de chamar o motor. \"registro\" vem do banco.\nfunction triagem({ mensagem }, { nova, enviadas }, maximo) {\n  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode\n  // escrever \"menu\" para voltar ao bot)\n  if (!nova || enviadas > maximo) return { acao: 'ignorar' };\n  if (enviadas === maximo) {\n    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };\n  }\n  if (mensagem.nao_suportada) {\n    return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };\n  }\n  return { acao: 'atender' };\n}\n\n// Se algo falhar (ex.: a planilha do Google fora do ar), o cliente não fica no vácuo\nconst RESPOSTA_DE_FALHA = { tipo: 'texto', texto: 'Tive um probleminha aqui 😕 Pode mandar de novo daqui a pouquinho?' };\n\nfunction paraWhatsApp(resposta, cliente) {\n  // Telefone é só número; o resto é código de usuário e vai em outro campo\n  const destino = /^\\d+$/.test(cliente) ? { to: cliente } : { recipient: cliente };\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...destino };\n  const body = { text: resposta.texto };\n  if (resposta.tipo === 'botoes') {\n    const buttons = resposta.botoes.map(({ id, titulo }) => ({ type: 'reply', reply: { id, title: titulo } }));\n    return { ...base, type: 'interactive', interactive: { type: 'button', body, action: { buttons } } };\n  }\n  if (resposta.tipo === 'lista') {\n    const rows = resposta.opcoes.map(({ id, titulo, descricao }) => ({ id, title: titulo, ...(descricao ? { description: descricao } : {}) }));\n    return { ...base, type: 'interactive', interactive: { type: 'list', body, action: { button: resposta.botao, sections: [{ title: 'Opções', rows }] } } };\n  }\n  return { ...base, type: 'text', text: { body: resposta.texto } };\n}\n// @fim\n\nconst { headers, body } = $('POST whatsapp').first().json;\nconst { calculada } = $input.first().json;\nif (!assinaturaCerta(headers['x-hub-signature-256'], calculada, $env.WHATSAPP_APP_SECRET)) {\n  return [{ json: { certa: 'não' } }];\n}\nconst mensagens = lerAviso(body, { numeroId: $env.WHATSAPP_PHONE_NUMBER_ID, agora: $now.toISO() });\nreturn [{ json: { certa: 'sim', mensagens } }];\n"
+        "jsCode": "// @arquivo whatsapp.js (edite em n8n/code/, não aqui)\n// Tradutor entre a WhatsApp Cloud API (Meta) e o nosso bot.\n// Entrada: o que a Meta manda vira { telefone, mensagem }.\n// Saída: as nossas respostas (texto, botoes, lista) viram o formato da Meta.\n// Formatos conferidos na documentação da Meta em dez/2026.\n\nconst HORAS_DA_JANELA = 24; // depois disso a Meta não deixa responder\nconst SEM_RESPOSTA = ['reaction', 'system', 'unsupported']; // não pedem resposta\n\n// Compara sem parar na primeira diferença, para não dar pistas pelo tempo\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\n// A Meta confere o endereço do webhook mandando um desafio, que devolvemos\n// só se o token for o nosso.\nfunction conferirDesafio(query, token) {\n  const certo = Boolean(token) && query['hub.mode'] === 'subscribe' && iguais(String(query['hub.verify_token'] ?? ''), token);\n  return { certo, desafio: certo ? String(query['hub.challenge'] ?? '') : '' };\n}\n\n// Cada aviso vem assinado com a chave secreta do app. Sem isso, qualquer um\n// que descobrisse o endereço poderia criar pedidos falsos.\nfunction assinaturaCerta(cabecalho, calculada, segredo) {\n  return Boolean(segredo) && iguais(String(cabecalho ?? ''), `sha256=${calculada}`);\n}\n\nfunction lerMensagem(m) {\n  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;\n  if (toque) return { id_do_botao: toque.id };\n  if (m.type === 'text') return { texto: m.text?.body ?? '' };\n  return { nao_suportada: true }; // áudio, foto, figurinha, localização...\n}\n\n// Um aviso pode trazer várias mensagens, ou nenhuma (ex.: \"entregue\", \"lida\")\nfunction lerAviso(aviso, { numeroId, agora }) {\n  const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;\n  const valores = (aviso?.entry ?? [])\n    .flatMap((entrada) => entrada.changes ?? [])\n    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)\n    .map(({ value }) => value);\n\n  return valores.flatMap(({ messages = [], contacts = [] }) => messages\n    .filter((m) => m.id && !SEM_RESPOSTA.includes(m.type) && Number(m.timestamp) > limite)\n    .map((m) => {\n      // Quem usa nome de usuário pode vir sem telefone, só com um código\n      const cliente = m.from ?? m.from_user_id;\n      const contato = contacts.find((c) => c.wa_id === cliente || c.user_id === cliente) ?? contacts[0];\n      return {\n        mensagem_id: m.id,\n        telefone: cliente,\n        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },\n      };\n    })\n    .filter(({ telefone }) => telefone));\n}\n\n// Decide antes de chamar o motor. A mensagem e os números vêm do banco.\nfunction triagem({ nova, mensagem, enviadas }, maximo) {\n  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode\n  // escrever \"menu\" para voltar ao bot)\n  if (!nova || enviadas > maximo) return { acao: 'ignorar' };\n  if (enviadas === maximo) {\n    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };\n  }\n  if (mensagem.nao_suportada) {\n    return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };\n  }\n  return { acao: 'atender' };\n}\n\n// Se algo falhar (ex.: a planilha do Google fora do ar), o cliente não fica no vácuo\nconst RESPOSTA_DE_FALHA = { tipo: 'texto', texto: 'Tive um probleminha aqui 😕 Pode mandar de novo daqui a pouquinho?' };\n\nfunction paraWhatsApp(resposta, cliente) {\n  // Telefone é só número; o resto é código de usuário e vai em outro campo\n  const destino = /^\\d+$/.test(cliente) ? { to: cliente } : { recipient: cliente };\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...destino };\n  const body = { text: resposta.texto };\n  if (resposta.tipo === 'botoes') {\n    const buttons = resposta.botoes.map(({ id, titulo }) => ({ type: 'reply', reply: { id, title: titulo } }));\n    return { ...base, type: 'interactive', interactive: { type: 'button', body, action: { buttons } } };\n  }\n  if (resposta.tipo === 'lista') {\n    const rows = resposta.opcoes.map(({ id, titulo, descricao }) => ({ id, title: titulo, ...(descricao ? { description: descricao } : {}) }));\n    return { ...base, type: 'interactive', interactive: { type: 'list', body, action: { button: resposta.botao, sections: [{ title: 'Opções', rows }] } } };\n  }\n  return { ...base, type: 'text', text: { body: resposta.texto } };\n}\n// @fim\n\nconst { headers, body } = $('POST whatsapp').first().json;\nconst { calculada } = $input.first().json;\nif (!assinaturaCerta(headers['x-hub-signature-256'], calculada, $env.WHATSAPP_APP_SECRET)) {\n  return [{ json: { certa: 'não' } }];\n}\nconst mensagens = lerAviso(body, { numeroId: $env.WHATSAPP_PHONE_NUMBER_ID, agora: $now.toISO() });\nreturn [{ json: { certa: 'sim', mensagens } }];\n"
       }
     },
     {
@@ -88,12 +88,69 @@
     },
     {
       "id": "no-5",
+      "name": "Guardar mensagens",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Primeiro guarda, depois responde \"ok\" à Meta: assim nada se perde.\n-- A Meta pode mandar a mesma mensagem mais de uma vez: só a primeira conta.\nWITH limpeza AS (\n  DELETE FROM mensagens_processadas WHERE processada_em < now() - interval '30 days'\n), novas AS (\n  INSERT INTO mensagens_processadas (mensagem_id, telefone, mensagem, situacao)\n  SELECT m->>'mensagem_id', m->>'telefone', m->'mensagem', 'recebida' FROM jsonb_array_elements($1::jsonb) m\n  ON CONFLICT DO NOTHING RETURNING mensagem_id, telefone\n), conta AS (\n  INSERT INTO uso (dia, telefone, recebidas)\n  SELECT current_date, telefone, count(*) FROM novas GROUP BY telefone\n  ON CONFLICT (dia, telefone) DO UPDATE SET recebidas = uso.recebidas + excluded.recebidas\n)\nSELECT 'sim' AS guardou, coalesce(json_agg(mensagem_id), '[]') AS novas FROM novas;",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($json.mensagens)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "no-6",
+      "name": "Guardou?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.guardou ?? 'não' }}",
+              "rightValue": "sim",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "no-7",
       "name": "Responder 200",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
       "position": [
-        880,
-        -100
+        1320,
+        -200
       ],
       "parameters": {
         "respondWith": "text",
@@ -104,25 +161,83 @@
       }
     },
     {
-      "id": "no-6",
+      "id": "no-8",
+      "name": "Pedir para mandar de novo",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1320,
+        20
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "tente de novo",
+        "options": {
+          "responseCode": 500
+        }
+      }
+    },
+    {
+      "id": "no-9",
       "name": "Separar mensagens",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1100,
-        -100
+        1540,
+        -200
       ],
       "parameters": {
-        "jsCode": "return $('Conferir e ler').first().json.mensagens.map((json) => ({ json }));\n"
+        "jsCode": "// Só as novas, na ordem em que chegaram\nconst { novas } = $('Guardar mensagens').first().json;\nreturn $('Conferir e ler').first().json.mensagens\n  .filter(({ mensagem_id }) => novas.includes(mensagem_id))\n  .map(({ mensagem_id }) => ({ json: { mensagem_id } }));\n"
       }
     },
     {
-      "id": "no-7",
+      "id": "no-10",
+      "name": "A cada 2 minutos",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        260
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "no-11",
+      "name": "Mensagens paradas",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1540,
+        260
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- As que ficaram pelo caminho (o n8n reiniciou, o banco piscou...)\nSELECT mensagens_paradas AS mensagem_id FROM mensagens_paradas();",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-12",
       "name": "Uma de cada vez",
       "type": "n8n-nodes-base.splitInBatches",
       "typeVersion": 3,
       "position": [
-        1340,
+        1780,
         -100
       ],
       "parameters": {
@@ -130,19 +245,19 @@
       }
     },
     {
-      "id": "no-8",
-      "name": "Registrar no banco",
+      "id": "no-13",
+      "name": "Pegar a mensagem",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
       "position": [
-        1580,
+        2020,
         -80
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "-- A Meta pode mandar a mesma mensagem mais de uma vez: só a primeira conta\nWITH limpeza AS (\n  DELETE FROM mensagens_processadas WHERE processada_em < now() - interval '30 days'\n), nova AS (\n  INSERT INTO mensagens_processadas (mensagem_id) VALUES ($1)\n  ON CONFLICT DO NOTHING RETURNING 1\n), conta AS (\n  INSERT INTO uso (dia, telefone, recebidas)\n  SELECT current_date, $2, 1 FROM nova\n  ON CONFLICT (dia, telefone) DO UPDATE SET recebidas = uso.recebidas + 1\n)\nSELECT\n  EXISTS (SELECT 1 FROM nova) AS nova,\n  coalesce((SELECT enviadas FROM uso WHERE dia = current_date AND telefone = $2), 0) AS enviadas;",
+        "query": "-- Só um pega cada mensagem, mesmo que dois tentem ao mesmo tempo\nWITH pega AS (\n  UPDATE mensagens_processadas SET situacao = 'atendendo', tentativas = tentativas + 1, mexida_em = now()\n  WHERE mensagem_id = $1\n    AND (situacao = 'recebida' OR (situacao = 'atendendo' AND mexida_em < now() - interval '5 minutes'))\n  RETURNING mensagem_id, telefone, mensagem\n)\nSELECT p.mensagem_id IS NOT NULL AS nova, p.telefone, p.mensagem,\n  coalesce((SELECT enviadas FROM uso WHERE dia = current_date AND telefone = p.telefone), 0) AS enviadas\nFROM (SELECT 1) sempre LEFT JOIN pega p ON true;",
         "options": {
-          "queryReplacement": "={{ [$json.mensagem_id, $json.telefone] }}"
+          "queryReplacement": "={{ [$json.mensagem_id] }}"
         }
       },
       "credentials": {
@@ -153,25 +268,25 @@
       }
     },
     {
-      "id": "no-9",
+      "id": "no-14",
       "name": "Triagem",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1800,
+        2240,
         -80
       ],
       "parameters": {
-        "jsCode": "// @arquivo whatsapp.js (edite em n8n/code/, não aqui)\n// Tradutor entre a WhatsApp Cloud API (Meta) e o nosso bot.\n// Entrada: o que a Meta manda vira { telefone, mensagem }.\n// Saída: as nossas respostas (texto, botoes, lista) viram o formato da Meta.\n// Formatos conferidos na documentação da Meta em dez/2026.\n\nconst HORAS_DA_JANELA = 24; // depois disso a Meta não deixa responder\nconst SEM_RESPOSTA = ['reaction', 'system', 'unsupported']; // não pedem resposta\n\n// Compara sem parar na primeira diferença, para não dar pistas pelo tempo\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\n// A Meta confere o endereço do webhook mandando um desafio, que devolvemos\n// só se o token for o nosso.\nfunction conferirDesafio(query, token) {\n  const certo = Boolean(token) && query['hub.mode'] === 'subscribe' && iguais(String(query['hub.verify_token'] ?? ''), token);\n  return { certo, desafio: certo ? String(query['hub.challenge'] ?? '') : '' };\n}\n\n// Cada aviso vem assinado com a chave secreta do app. Sem isso, qualquer um\n// que descobrisse o endereço poderia criar pedidos falsos.\nfunction assinaturaCerta(cabecalho, calculada, segredo) {\n  return Boolean(segredo) && iguais(String(cabecalho ?? ''), `sha256=${calculada}`);\n}\n\nfunction lerMensagem(m) {\n  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;\n  if (toque) return { id_do_botao: toque.id };\n  if (m.type === 'text') return { texto: m.text?.body ?? '' };\n  return { nao_suportada: true }; // áudio, foto, figurinha, localização...\n}\n\n// Um aviso pode trazer várias mensagens, ou nenhuma (ex.: \"entregue\", \"lida\")\nfunction lerAviso(aviso, { numeroId, agora }) {\n  const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;\n  const valores = (aviso?.entry ?? [])\n    .flatMap((entrada) => entrada.changes ?? [])\n    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)\n    .map(({ value }) => value);\n\n  return valores.flatMap(({ messages = [], contacts = [] }) => messages\n    .filter((m) => m.id && !SEM_RESPOSTA.includes(m.type) && Number(m.timestamp) > limite)\n    .map((m) => {\n      // Quem usa nome de usuário pode vir sem telefone, só com um código\n      const cliente = m.from ?? m.from_user_id;\n      const contato = contacts.find((c) => c.wa_id === cliente || c.user_id === cliente) ?? contacts[0];\n      return {\n        mensagem_id: m.id,\n        telefone: cliente,\n        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },\n      };\n    })\n    .filter(({ telefone }) => telefone));\n}\n\n// Decide antes de chamar o motor. \"registro\" vem do banco.\nfunction triagem({ mensagem }, { nova, enviadas }, maximo) {\n  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode\n  // escrever \"menu\" para voltar ao bot)\n  if (!nova || enviadas > maximo) return { acao: 'ignorar' };\n  if (enviadas === maximo) {\n    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };\n  }\n  if (mensagem.nao_suportada) {\n    return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };\n  }\n  return { acao: 'atender' };\n}\n\n// Se algo falhar (ex.: a planilha do Google fora do ar), o cliente não fica no vácuo\nconst RESPOSTA_DE_FALHA = { tipo: 'texto', texto: 'Tive um probleminha aqui 😕 Pode mandar de novo daqui a pouquinho?' };\n\nfunction paraWhatsApp(resposta, cliente) {\n  // Telefone é só número; o resto é código de usuário e vai em outro campo\n  const destino = /^\\d+$/.test(cliente) ? { to: cliente } : { recipient: cliente };\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...destino };\n  const body = { text: resposta.texto };\n  if (resposta.tipo === 'botoes') {\n    const buttons = resposta.botoes.map(({ id, titulo }) => ({ type: 'reply', reply: { id, title: titulo } }));\n    return { ...base, type: 'interactive', interactive: { type: 'button', body, action: { buttons } } };\n  }\n  if (resposta.tipo === 'lista') {\n    const rows = resposta.opcoes.map(({ id, titulo, descricao }) => ({ id, title: titulo, ...(descricao ? { description: descricao } : {}) }));\n    return { ...base, type: 'interactive', interactive: { type: 'list', body, action: { button: resposta.botao, sections: [{ title: 'Opções', rows }] } } };\n  }\n  return { ...base, type: 'text', text: { body: resposta.texto } };\n}\n// @fim\n\n// O (1) é a saída \"loop\" do nó: a mensagem da vez\nconst entrada = $('Uma de cada vez').first(1).json;\nreturn [{ json: triagem(entrada, $json, Number($env.MAX_MSGS_POR_NUMERO_DIA)) }];\n"
+        "jsCode": "// @arquivo whatsapp.js (edite em n8n/code/, não aqui)\n// Tradutor entre a WhatsApp Cloud API (Meta) e o nosso bot.\n// Entrada: o que a Meta manda vira { telefone, mensagem }.\n// Saída: as nossas respostas (texto, botoes, lista) viram o formato da Meta.\n// Formatos conferidos na documentação da Meta em dez/2026.\n\nconst HORAS_DA_JANELA = 24; // depois disso a Meta não deixa responder\nconst SEM_RESPOSTA = ['reaction', 'system', 'unsupported']; // não pedem resposta\n\n// Compara sem parar na primeira diferença, para não dar pistas pelo tempo\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\n// A Meta confere o endereço do webhook mandando um desafio, que devolvemos\n// só se o token for o nosso.\nfunction conferirDesafio(query, token) {\n  const certo = Boolean(token) && query['hub.mode'] === 'subscribe' && iguais(String(query['hub.verify_token'] ?? ''), token);\n  return { certo, desafio: certo ? String(query['hub.challenge'] ?? '') : '' };\n}\n\n// Cada aviso vem assinado com a chave secreta do app. Sem isso, qualquer um\n// que descobrisse o endereço poderia criar pedidos falsos.\nfunction assinaturaCerta(cabecalho, calculada, segredo) {\n  return Boolean(segredo) && iguais(String(cabecalho ?? ''), `sha256=${calculada}`);\n}\n\nfunction lerMensagem(m) {\n  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;\n  if (toque) return { id_do_botao: toque.id };\n  if (m.type === 'text') return { texto: m.text?.body ?? '' };\n  return { nao_suportada: true }; // áudio, foto, figurinha, localização...\n}\n\n// Um aviso pode trazer várias mensagens, ou nenhuma (ex.: \"entregue\", \"lida\")\nfunction lerAviso(aviso, { numeroId, agora }) {\n  const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;\n  const valores = (aviso?.entry ?? [])\n    .flatMap((entrada) => entrada.changes ?? [])\n    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)\n    .map(({ value }) => value);\n\n  return valores.flatMap(({ messages = [], contacts = [] }) => messages\n    .filter((m) => m.id && !SEM_RESPOSTA.includes(m.type) && Number(m.timestamp) > limite)\n    .map((m) => {\n      // Quem usa nome de usuário pode vir sem telefone, só com um código\n      const cliente = m.from ?? m.from_user_id;\n      const contato = contacts.find((c) => c.wa_id === cliente || c.user_id === cliente) ?? contacts[0];\n      return {\n        mensagem_id: m.id,\n        telefone: cliente,\n        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },\n      };\n    })\n    .filter(({ telefone }) => telefone));\n}\n\n// Decide antes de chamar o motor. A mensagem e os números vêm do banco.\nfunction triagem({ nova, mensagem, enviadas }, maximo) {\n  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode\n  // escrever \"menu\" para voltar ao bot)\n  if (!nova || enviadas > maximo) return { acao: 'ignorar' };\n  if (enviadas === maximo) {\n    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };\n  }\n  if (mensagem.nao_suportada) {\n    return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };\n  }\n  return { acao: 'atender' };\n}\n\n// Se algo falhar (ex.: a planilha do Google fora do ar), o cliente não fica no vácuo\nconst RESPOSTA_DE_FALHA = { tipo: 'texto', texto: 'Tive um probleminha aqui 😕 Pode mandar de novo daqui a pouquinho?' };\n\nfunction paraWhatsApp(resposta, cliente) {\n  // Telefone é só número; o resto é código de usuário e vai em outro campo\n  const destino = /^\\d+$/.test(cliente) ? { to: cliente } : { recipient: cliente };\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...destino };\n  const body = { text: resposta.texto };\n  if (resposta.tipo === 'botoes') {\n    const buttons = resposta.botoes.map(({ id, titulo }) => ({ type: 'reply', reply: { id, title: titulo } }));\n    return { ...base, type: 'interactive', interactive: { type: 'button', body, action: { buttons } } };\n  }\n  if (resposta.tipo === 'lista') {\n    const rows = resposta.opcoes.map(({ id, titulo, descricao }) => ({ id, title: titulo, ...(descricao ? { description: descricao } : {}) }));\n    return { ...base, type: 'interactive', interactive: { type: 'list', body, action: { button: resposta.botao, sections: [{ title: 'Opções', rows }] } } };\n  }\n  return { ...base, type: 'text', text: { body: resposta.texto } };\n}\n// @fim\n\nreturn [{ json: triagem($json, Number($env.MAX_MSGS_POR_NUMERO_DIA)) }];\n"
       }
     },
     {
-      "id": "no-10",
+      "id": "no-15",
       "name": "O que fazer?",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3.2,
       "position": [
-        2020,
+        2460,
         -80
       ],
       "parameters": {
@@ -234,12 +349,12 @@
       }
     },
     {
-      "id": "no-11",
+      "id": "no-16",
       "name": "Atender mensagem",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        2260,
+        2700,
         -200
       ],
       "parameters": {
@@ -252,8 +367,8 @@
         "workflowInputs": {
           "mappingMode": "defineBelow",
           "value": {
-            "telefone": "={{ $('Uma de cada vez').first(1).json.telefone }}",
-            "mensagem": "={{ $('Uma de cada vez').first(1).json.mensagem }}"
+            "telefone": "={{ $('Pegar a mensagem').first().json.telefone }}",
+            "mensagem": "={{ ({ ...$('Pegar a mensagem').first().json.mensagem, id: $('Uma de cada vez').first(1).json.mensagem_id }) }}"
           },
           "matchingColumns": [],
           "schema": [
@@ -282,25 +397,25 @@
       "onError": "continueRegularOutput"
     },
     {
-      "id": "no-12",
+      "id": "no-17",
       "name": "Qual resposta?",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2500,
+        2940,
         -80
       ],
       "parameters": {
-        "jsCode": "// @arquivo whatsapp.js (edite em n8n/code/, não aqui)\n// Tradutor entre a WhatsApp Cloud API (Meta) e o nosso bot.\n// Entrada: o que a Meta manda vira { telefone, mensagem }.\n// Saída: as nossas respostas (texto, botoes, lista) viram o formato da Meta.\n// Formatos conferidos na documentação da Meta em dez/2026.\n\nconst HORAS_DA_JANELA = 24; // depois disso a Meta não deixa responder\nconst SEM_RESPOSTA = ['reaction', 'system', 'unsupported']; // não pedem resposta\n\n// Compara sem parar na primeira diferença, para não dar pistas pelo tempo\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\n// A Meta confere o endereço do webhook mandando um desafio, que devolvemos\n// só se o token for o nosso.\nfunction conferirDesafio(query, token) {\n  const certo = Boolean(token) && query['hub.mode'] === 'subscribe' && iguais(String(query['hub.verify_token'] ?? ''), token);\n  return { certo, desafio: certo ? String(query['hub.challenge'] ?? '') : '' };\n}\n\n// Cada aviso vem assinado com a chave secreta do app. Sem isso, qualquer um\n// que descobrisse o endereço poderia criar pedidos falsos.\nfunction assinaturaCerta(cabecalho, calculada, segredo) {\n  return Boolean(segredo) && iguais(String(cabecalho ?? ''), `sha256=${calculada}`);\n}\n\nfunction lerMensagem(m) {\n  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;\n  if (toque) return { id_do_botao: toque.id };\n  if (m.type === 'text') return { texto: m.text?.body ?? '' };\n  return { nao_suportada: true }; // áudio, foto, figurinha, localização...\n}\n\n// Um aviso pode trazer várias mensagens, ou nenhuma (ex.: \"entregue\", \"lida\")\nfunction lerAviso(aviso, { numeroId, agora }) {\n  const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;\n  const valores = (aviso?.entry ?? [])\n    .flatMap((entrada) => entrada.changes ?? [])\n    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)\n    .map(({ value }) => value);\n\n  return valores.flatMap(({ messages = [], contacts = [] }) => messages\n    .filter((m) => m.id && !SEM_RESPOSTA.includes(m.type) && Number(m.timestamp) > limite)\n    .map((m) => {\n      // Quem usa nome de usuário pode vir sem telefone, só com um código\n      const cliente = m.from ?? m.from_user_id;\n      const contato = contacts.find((c) => c.wa_id === cliente || c.user_id === cliente) ?? contacts[0];\n      return {\n        mensagem_id: m.id,\n        telefone: cliente,\n        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },\n      };\n    })\n    .filter(({ telefone }) => telefone));\n}\n\n// Decide antes de chamar o motor. \"registro\" vem do banco.\nfunction triagem({ mensagem }, { nova, enviadas }, maximo) {\n  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode\n  // escrever \"menu\" para voltar ao bot)\n  if (!nova || enviadas > maximo) return { acao: 'ignorar' };\n  if (enviadas === maximo) {\n    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };\n  }\n  if (mensagem.nao_suportada) {\n    return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };\n  }\n  return { acao: 'atender' };\n}\n\n// Se algo falhar (ex.: a planilha do Google fora do ar), o cliente não fica no vácuo\nconst RESPOSTA_DE_FALHA = { tipo: 'texto', texto: 'Tive um probleminha aqui 😕 Pode mandar de novo daqui a pouquinho?' };\n\nfunction paraWhatsApp(resposta, cliente) {\n  // Telefone é só número; o resto é código de usuário e vai em outro campo\n  const destino = /^\\d+$/.test(cliente) ? { to: cliente } : { recipient: cliente };\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...destino };\n  const body = { text: resposta.texto };\n  if (resposta.tipo === 'botoes') {\n    const buttons = resposta.botoes.map(({ id, titulo }) => ({ type: 'reply', reply: { id, title: titulo } }));\n    return { ...base, type: 'interactive', interactive: { type: 'button', body, action: { buttons } } };\n  }\n  if (resposta.tipo === 'lista') {\n    const rows = resposta.opcoes.map(({ id, titulo, descricao }) => ({ id, title: titulo, ...(descricao ? { description: descricao } : {}) }));\n    return { ...base, type: 'interactive', interactive: { type: 'list', body, action: { button: resposta.botao, sections: [{ title: 'Opções', rows }] } } };\n  }\n  return { ...base, type: 'text', text: { body: resposta.texto } };\n}\n// @fim\n\n// Do motor, da triagem ou, se algo falhou, a de falha. Vazia = uma pessoa está atendendo.\nif ($json.error) return [{ json: { tem: 'sim', resposta: RESPOSTA_DE_FALHA } }];\nconst resposta = $json.respostas ? $json.respostas[0] : $json.resposta;\nreturn [{ json: { tem: resposta ? 'sim' : 'não', resposta } }];\n"
+        "jsCode": "// @arquivo whatsapp.js (edite em n8n/code/, não aqui)\n// Tradutor entre a WhatsApp Cloud API (Meta) e o nosso bot.\n// Entrada: o que a Meta manda vira { telefone, mensagem }.\n// Saída: as nossas respostas (texto, botoes, lista) viram o formato da Meta.\n// Formatos conferidos na documentação da Meta em dez/2026.\n\nconst HORAS_DA_JANELA = 24; // depois disso a Meta não deixa responder\nconst SEM_RESPOSTA = ['reaction', 'system', 'unsupported']; // não pedem resposta\n\n// Compara sem parar na primeira diferença, para não dar pistas pelo tempo\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\n// A Meta confere o endereço do webhook mandando um desafio, que devolvemos\n// só se o token for o nosso.\nfunction conferirDesafio(query, token) {\n  const certo = Boolean(token) && query['hub.mode'] === 'subscribe' && iguais(String(query['hub.verify_token'] ?? ''), token);\n  return { certo, desafio: certo ? String(query['hub.challenge'] ?? '') : '' };\n}\n\n// Cada aviso vem assinado com a chave secreta do app. Sem isso, qualquer um\n// que descobrisse o endereço poderia criar pedidos falsos.\nfunction assinaturaCerta(cabecalho, calculada, segredo) {\n  return Boolean(segredo) && iguais(String(cabecalho ?? ''), `sha256=${calculada}`);\n}\n\nfunction lerMensagem(m) {\n  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;\n  if (toque) return { id_do_botao: toque.id };\n  if (m.type === 'text') return { texto: m.text?.body ?? '' };\n  return { nao_suportada: true }; // áudio, foto, figurinha, localização...\n}\n\n// Um aviso pode trazer várias mensagens, ou nenhuma (ex.: \"entregue\", \"lida\")\nfunction lerAviso(aviso, { numeroId, agora }) {\n  const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;\n  const valores = (aviso?.entry ?? [])\n    .flatMap((entrada) => entrada.changes ?? [])\n    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)\n    .map(({ value }) => value);\n\n  return valores.flatMap(({ messages = [], contacts = [] }) => messages\n    .filter((m) => m.id && !SEM_RESPOSTA.includes(m.type) && Number(m.timestamp) > limite)\n    .map((m) => {\n      // Quem usa nome de usuário pode vir sem telefone, só com um código\n      const cliente = m.from ?? m.from_user_id;\n      const contato = contacts.find((c) => c.wa_id === cliente || c.user_id === cliente) ?? contacts[0];\n      return {\n        mensagem_id: m.id,\n        telefone: cliente,\n        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },\n      };\n    })\n    .filter(({ telefone }) => telefone));\n}\n\n// Decide antes de chamar o motor. A mensagem e os números vêm do banco.\nfunction triagem({ nova, mensagem, enviadas }, maximo) {\n  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode\n  // escrever \"menu\" para voltar ao bot)\n  if (!nova || enviadas > maximo) return { acao: 'ignorar' };\n  if (enviadas === maximo) {\n    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };\n  }\n  if (mensagem.nao_suportada) {\n    return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };\n  }\n  return { acao: 'atender' };\n}\n\n// Se algo falhar (ex.: a planilha do Google fora do ar), o cliente não fica no vácuo\nconst RESPOSTA_DE_FALHA = { tipo: 'texto', texto: 'Tive um probleminha aqui 😕 Pode mandar de novo daqui a pouquinho?' };\n\nfunction paraWhatsApp(resposta, cliente) {\n  // Telefone é só número; o resto é código de usuário e vai em outro campo\n  const destino = /^\\d+$/.test(cliente) ? { to: cliente } : { recipient: cliente };\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...destino };\n  const body = { text: resposta.texto };\n  if (resposta.tipo === 'botoes') {\n    const buttons = resposta.botoes.map(({ id, titulo }) => ({ type: 'reply', reply: { id, title: titulo } }));\n    return { ...base, type: 'interactive', interactive: { type: 'button', body, action: { buttons } } };\n  }\n  if (resposta.tipo === 'lista') {\n    const rows = resposta.opcoes.map(({ id, titulo, descricao }) => ({ id, title: titulo, ...(descricao ? { description: descricao } : {}) }));\n    return { ...base, type: 'interactive', interactive: { type: 'list', body, action: { button: resposta.botao, sections: [{ title: 'Opções', rows }] } } };\n  }\n  return { ...base, type: 'text', text: { body: resposta.texto } };\n}\n// @fim\n\n// Do motor, da triagem ou, se algo falhou, a de falha. Vazia = uma pessoa está atendendo.\nif ($json.error) return [{ json: { tem: 'sim', resposta: RESPOSTA_DE_FALHA } }];\nconst resposta = $json.respostas ? $json.respostas[0] : $json.resposta;\nreturn [{ json: { tem: resposta ? 'sim' : 'não', resposta } }];\n"
       }
     },
     {
-      "id": "no-13",
+      "id": "no-18",
       "name": "Tem resposta?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2720,
+        3160,
         -80
       ],
       "parameters": {
@@ -328,12 +443,12 @@
       }
     },
     {
-      "id": "no-14",
+      "id": "no-19",
       "name": "Enviar ao cliente",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        2960,
+        3400,
         -180
       ],
       "parameters": {
@@ -347,11 +462,8 @@
           "mappingMode": "defineBelow",
           "value": {
             "para": "cliente",
-            "tipo": "",
-            "alvo": "",
-            "nome": "",
-            "pronto": "={{ ({}) }}",
-            "telefone": "={{ $('Uma de cada vez').first(1).json.telefone }}",
+            "aviso": "",
+            "telefone": "={{ $('Pegar a mensagem').first().json.telefone }}",
             "canal": "whatsapp",
             "resposta": "={{ $json.resposta }}"
           },
@@ -367,40 +479,13 @@
               "type": "string"
             },
             {
-              "id": "tipo",
-              "displayName": "tipo",
+              "id": "aviso",
+              "displayName": "aviso",
               "required": false,
               "defaultMatch": false,
               "display": true,
               "canBeUsedToMatch": true,
               "type": "string"
-            },
-            {
-              "id": "alvo",
-              "displayName": "alvo",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "string"
-            },
-            {
-              "id": "nome",
-              "displayName": "nome",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "string"
-            },
-            {
-              "id": "pronto",
-              "displayName": "pronto",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "object"
             },
             {
               "id": "telefone",
@@ -436,7 +521,30 @@
       "onError": "continueRegularOutput"
     },
     {
-      "id": "no-15",
+      "id": "no-20",
+      "name": "Concluir",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        3640,
+        40
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Feita: o texto da mensagem sai daqui e, se algo falhou no meio, a fila anda\nWITH feita AS (\n  UPDATE mensagens_processadas SET situacao = 'feita', mensagem = NULL, mexida_em = now()\n  WHERE mensagem_id = $1 AND $2 = 'sim'\n), fila AS (\n  DELETE FROM fila_atendimento WHERE mensagem_id = $1 AND $2 = 'sim'\n)\nSELECT true AS pronto;",
+        "options": {
+          "queryReplacement": "={{ [$('Uma de cada vez').first(1).json.mensagem_id, $('Pegar a mensagem').first().json.nova ? 'sim' : 'não'] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-21",
       "name": "Recusar",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
@@ -453,7 +561,7 @@
       }
     },
     {
-      "id": "no-16",
+      "id": "no-22",
       "name": "GET whatsapp",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -470,7 +578,7 @@
       "webhookId": "whatsapp"
     },
     {
-      "id": "no-17",
+      "id": "no-23",
       "name": "Conferir desafio",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -479,11 +587,11 @@
         340
       ],
       "parameters": {
-        "jsCode": "// @arquivo whatsapp.js (edite em n8n/code/, não aqui)\n// Tradutor entre a WhatsApp Cloud API (Meta) e o nosso bot.\n// Entrada: o que a Meta manda vira { telefone, mensagem }.\n// Saída: as nossas respostas (texto, botoes, lista) viram o formato da Meta.\n// Formatos conferidos na documentação da Meta em dez/2026.\n\nconst HORAS_DA_JANELA = 24; // depois disso a Meta não deixa responder\nconst SEM_RESPOSTA = ['reaction', 'system', 'unsupported']; // não pedem resposta\n\n// Compara sem parar na primeira diferença, para não dar pistas pelo tempo\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\n// A Meta confere o endereço do webhook mandando um desafio, que devolvemos\n// só se o token for o nosso.\nfunction conferirDesafio(query, token) {\n  const certo = Boolean(token) && query['hub.mode'] === 'subscribe' && iguais(String(query['hub.verify_token'] ?? ''), token);\n  return { certo, desafio: certo ? String(query['hub.challenge'] ?? '') : '' };\n}\n\n// Cada aviso vem assinado com a chave secreta do app. Sem isso, qualquer um\n// que descobrisse o endereço poderia criar pedidos falsos.\nfunction assinaturaCerta(cabecalho, calculada, segredo) {\n  return Boolean(segredo) && iguais(String(cabecalho ?? ''), `sha256=${calculada}`);\n}\n\nfunction lerMensagem(m) {\n  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;\n  if (toque) return { id_do_botao: toque.id };\n  if (m.type === 'text') return { texto: m.text?.body ?? '' };\n  return { nao_suportada: true }; // áudio, foto, figurinha, localização...\n}\n\n// Um aviso pode trazer várias mensagens, ou nenhuma (ex.: \"entregue\", \"lida\")\nfunction lerAviso(aviso, { numeroId, agora }) {\n  const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;\n  const valores = (aviso?.entry ?? [])\n    .flatMap((entrada) => entrada.changes ?? [])\n    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)\n    .map(({ value }) => value);\n\n  return valores.flatMap(({ messages = [], contacts = [] }) => messages\n    .filter((m) => m.id && !SEM_RESPOSTA.includes(m.type) && Number(m.timestamp) > limite)\n    .map((m) => {\n      // Quem usa nome de usuário pode vir sem telefone, só com um código\n      const cliente = m.from ?? m.from_user_id;\n      const contato = contacts.find((c) => c.wa_id === cliente || c.user_id === cliente) ?? contacts[0];\n      return {\n        mensagem_id: m.id,\n        telefone: cliente,\n        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },\n      };\n    })\n    .filter(({ telefone }) => telefone));\n}\n\n// Decide antes de chamar o motor. \"registro\" vem do banco.\nfunction triagem({ mensagem }, { nova, enviadas }, maximo) {\n  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode\n  // escrever \"menu\" para voltar ao bot)\n  if (!nova || enviadas > maximo) return { acao: 'ignorar' };\n  if (enviadas === maximo) {\n    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };\n  }\n  if (mensagem.nao_suportada) {\n    return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };\n  }\n  return { acao: 'atender' };\n}\n\n// Se algo falhar (ex.: a planilha do Google fora do ar), o cliente não fica no vácuo\nconst RESPOSTA_DE_FALHA = { tipo: 'texto', texto: 'Tive um probleminha aqui 😕 Pode mandar de novo daqui a pouquinho?' };\n\nfunction paraWhatsApp(resposta, cliente) {\n  // Telefone é só número; o resto é código de usuário e vai em outro campo\n  const destino = /^\\d+$/.test(cliente) ? { to: cliente } : { recipient: cliente };\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...destino };\n  const body = { text: resposta.texto };\n  if (resposta.tipo === 'botoes') {\n    const buttons = resposta.botoes.map(({ id, titulo }) => ({ type: 'reply', reply: { id, title: titulo } }));\n    return { ...base, type: 'interactive', interactive: { type: 'button', body, action: { buttons } } };\n  }\n  if (resposta.tipo === 'lista') {\n    const rows = resposta.opcoes.map(({ id, titulo, descricao }) => ({ id, title: titulo, ...(descricao ? { description: descricao } : {}) }));\n    return { ...base, type: 'interactive', interactive: { type: 'list', body, action: { button: resposta.botao, sections: [{ title: 'Opções', rows }] } } };\n  }\n  return { ...base, type: 'text', text: { body: resposta.texto } };\n}\n// @fim\n\nreturn [{ json: conferirDesafio($json.query, $env.WHATSAPP_VERIFY_TOKEN) }];\n"
+        "jsCode": "// @arquivo whatsapp.js (edite em n8n/code/, não aqui)\n// Tradutor entre a WhatsApp Cloud API (Meta) e o nosso bot.\n// Entrada: o que a Meta manda vira { telefone, mensagem }.\n// Saída: as nossas respostas (texto, botoes, lista) viram o formato da Meta.\n// Formatos conferidos na documentação da Meta em dez/2026.\n\nconst HORAS_DA_JANELA = 24; // depois disso a Meta não deixa responder\nconst SEM_RESPOSTA = ['reaction', 'system', 'unsupported']; // não pedem resposta\n\n// Compara sem parar na primeira diferença, para não dar pistas pelo tempo\nfunction iguais(a, b) {\n  let diferenca = a.length ^ b.length;\n  for (let i = 0; i < a.length; i += 1) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));\n  return diferenca === 0;\n}\n\n// A Meta confere o endereço do webhook mandando um desafio, que devolvemos\n// só se o token for o nosso.\nfunction conferirDesafio(query, token) {\n  const certo = Boolean(token) && query['hub.mode'] === 'subscribe' && iguais(String(query['hub.verify_token'] ?? ''), token);\n  return { certo, desafio: certo ? String(query['hub.challenge'] ?? '') : '' };\n}\n\n// Cada aviso vem assinado com a chave secreta do app. Sem isso, qualquer um\n// que descobrisse o endereço poderia criar pedidos falsos.\nfunction assinaturaCerta(cabecalho, calculada, segredo) {\n  return Boolean(segredo) && iguais(String(cabecalho ?? ''), `sha256=${calculada}`);\n}\n\nfunction lerMensagem(m) {\n  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;\n  if (toque) return { id_do_botao: toque.id };\n  if (m.type === 'text') return { texto: m.text?.body ?? '' };\n  return { nao_suportada: true }; // áudio, foto, figurinha, localização...\n}\n\n// Um aviso pode trazer várias mensagens, ou nenhuma (ex.: \"entregue\", \"lida\")\nfunction lerAviso(aviso, { numeroId, agora }) {\n  const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;\n  const valores = (aviso?.entry ?? [])\n    .flatMap((entrada) => entrada.changes ?? [])\n    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)\n    .map(({ value }) => value);\n\n  return valores.flatMap(({ messages = [], contacts = [] }) => messages\n    .filter((m) => m.id && !SEM_RESPOSTA.includes(m.type) && Number(m.timestamp) > limite)\n    .map((m) => {\n      // Quem usa nome de usuário pode vir sem telefone, só com um código\n      const cliente = m.from ?? m.from_user_id;\n      const contato = contacts.find((c) => c.wa_id === cliente || c.user_id === cliente) ?? contacts[0];\n      return {\n        mensagem_id: m.id,\n        telefone: cliente,\n        mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },\n      };\n    })\n    .filter(({ telefone }) => telefone));\n}\n\n// Decide antes de chamar o motor. A mensagem e os números vêm do banco.\nfunction triagem({ nova, mensagem, enviadas }, maximo) {\n  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode\n  // escrever \"menu\" para voltar ao bot)\n  if (!nova || enviadas > maximo) return { acao: 'ignorar' };\n  if (enviadas === maximo) {\n    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };\n  }\n  if (mensagem.nao_suportada) {\n    return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };\n  }\n  return { acao: 'atender' };\n}\n\n// Se algo falhar (ex.: a planilha do Google fora do ar), o cliente não fica no vácuo\nconst RESPOSTA_DE_FALHA = { tipo: 'texto', texto: 'Tive um probleminha aqui 😕 Pode mandar de novo daqui a pouquinho?' };\n\nfunction paraWhatsApp(resposta, cliente) {\n  // Telefone é só número; o resto é código de usuário e vai em outro campo\n  const destino = /^\\d+$/.test(cliente) ? { to: cliente } : { recipient: cliente };\n  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', ...destino };\n  const body = { text: resposta.texto };\n  if (resposta.tipo === 'botoes') {\n    const buttons = resposta.botoes.map(({ id, titulo }) => ({ type: 'reply', reply: { id, title: titulo } }));\n    return { ...base, type: 'interactive', interactive: { type: 'button', body, action: { buttons } } };\n  }\n  if (resposta.tipo === 'lista') {\n    const rows = resposta.opcoes.map(({ id, titulo, descricao }) => ({ id, title: titulo, ...(descricao ? { description: descricao } : {}) }));\n    return { ...base, type: 'interactive', interactive: { type: 'list', body, action: { button: resposta.botao, sections: [{ title: 'Opções', rows }] } } };\n  }\n  return { ...base, type: 'text', text: { body: resposta.texto } };\n}\n// @fim\n\nreturn [{ json: conferirDesafio($json.query, $env.WHATSAPP_VERIFY_TOKEN) }];\n"
       }
     },
     {
-      "id": "no-18",
+      "id": "no-24",
       "name": "Devolver desafio",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
@@ -508,18 +616,18 @@
       }
     },
     {
-      "id": "no-19",
-      "name": "Nota 19",
+      "id": "no-25",
+      "name": "Nota 25",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
         -20,
-        -400
+        -480
       ],
       "parameters": {
-        "content": "## whatsapp-entrada\nPor aqui entram as mensagens do WhatsApp de verdade. É o **único** endereço aberto para a internet.\n\n- **POST**: confere a assinatura da Meta, responde 200 na hora (ela exige pressa) e só depois atende cada mensagem. Avisos de \"entregue\" e \"lida\" não geram resposta.\n- **Cada mensagem**: ignora repetidas, respeita `MAX_MSGS_POR_NUMERO_DIA`, atende e envia. Se o atendimento falhar (ex.: planilha fora do ar), o cliente recebe um \"tente de novo\".\n- **GET**: a Meta usa uma vez, para conferir que o endereço é nosso.",
+        "content": "## whatsapp-entrada\nPor aqui entram as mensagens do WhatsApp de verdade. É o **único** endereço aberto para a internet.\n\n- **POST**: confere a assinatura da Meta, **guarda** as mensagens no banco, responde 200 (ela exige pressa) e só depois atende cada uma. Se não conseguir guardar, responde 500 e a Meta manda de novo. Avisos de \"entregue\" e \"lida\" não geram resposta.\n- **Cada mensagem**: ignora repetidas, respeita `MAX_MSGS_POR_NUMERO_DIA`, atende e envia. Se o atendimento falhar (ex.: planilha fora do ar), o cliente recebe um \"tente de novo\". Se o n8n cair no meio, a mensagem é retomada em alguns minutos.\n- **GET**: a Meta usa uma vez, para conferir que o endereço é nosso.",
         "width": 660,
-        "height": 320
+        "height": 400
       }
     }
   ],
@@ -561,7 +669,7 @@
       "main": [
         [
           {
-            "node": "Responder 200",
+            "node": "Guardar mensagens",
             "type": "main",
             "index": 0
           }
@@ -569,6 +677,35 @@
         [
           {
             "node": "Recusar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar mensagens": {
+      "main": [
+        [
+          {
+            "node": "Guardou?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardou?": {
+      "main": [
+        [
+          {
+            "node": "Responder 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pedir para mandar de novo",
             "type": "main",
             "index": 0
           }
@@ -597,19 +734,41 @@
         ]
       ]
     },
-    "Uma de cada vez": {
+    "A cada 2 minutos": {
       "main": [
-        [],
         [
           {
-            "node": "Registrar no banco",
+            "node": "Mensagens paradas",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Registrar no banco": {
+    "Mensagens paradas": {
+      "main": [
+        [
+          {
+            "node": "Uma de cada vez",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Uma de cada vez": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Pegar a mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pegar a mensagem": {
       "main": [
         [
           {
@@ -649,7 +808,7 @@
         ],
         [
           {
-            "node": "Uma de cada vez",
+            "node": "Concluir",
             "type": "main",
             "index": 0
           }
@@ -689,7 +848,7 @@
         ],
         [
           {
-            "node": "Uma de cada vez",
+            "node": "Concluir",
             "type": "main",
             "index": 0
           }
@@ -697,6 +856,17 @@
       ]
     },
     "Enviar ao cliente": {
+      "main": [
+        [
+          {
+            "node": "Concluir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Concluir": {
       "main": [
         [
           {
@@ -731,6 +901,7 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "errorWorkflow": "responsavel00001"
   }
 }

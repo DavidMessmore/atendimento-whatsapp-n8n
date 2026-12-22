@@ -56,8 +56,8 @@ function lerAviso(aviso, { numeroId, agora }) {
     .filter(({ telefone }) => telefone));
 }
 
-// Decide antes de chamar o motor. "registro" vem do banco.
-function triagem({ mensagem }, { nova, enviadas }, maximo) {
+// Decide antes de chamar o motor. A mensagem e os números vêm do banco.
+function triagem({ nova, mensagem, enviadas }, maximo) {
   // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode
   // escrever "menu" para voltar ao bot)
   if (!nova || enviadas > maximo) return { acao: 'ignorar' };

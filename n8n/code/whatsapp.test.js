@@ -54,7 +54,7 @@ test('cliente sem telefone é atendido pelo código de usuário', () => {
 
 test('triagem: repetida, atendente, limite do dia e áudio', () => {
   const registro = { nova: true, humano: false, enviadas: 3 };
-  const decidir = (extra, mensagem = { texto: 'oi' }) => triagem({ mensagem }, { ...registro, ...extra }, 60);
+  const decidir = (extra, mensagem = { texto: 'oi' }) => triagem({ ...registro, mensagem, ...extra }, 60);
   assert.equal(decidir({}).acao, 'atender');
   assert.equal(decidir({ nova: false }).acao, 'ignorar');
   assert.match(decidir({ enviadas: 60 }).resposta.texto, /limite/);

@@ -108,6 +108,26 @@ function avisoDeAtendente({ telefone, nome }, { negocio, link }) {
   };
 }
 
+// Falha no bot: para quem cuida da automação
+function avisoDeFalha(falhas, { negocio }) {
+  const linhas = falhas.map(({ onde, erro, vezes, execucao }) => `${onde}: ${erro} (${vezes}x${execucao ? `, execução ${execucao}` : ''})`);
+  return {
+    assunto: `🚨 Algo falhou no bot · ${negocio.nome}`,
+    texto: ['Nas últimas 24 horas:', '', ...linhas, '', 'Para ver o que houve, abra o n8n em Executions. Se continuar, chega outro aviso daqui a 30 minutos.'].join('\n'),
+    html: pagina('Algo falhou no bot', `
+      <p>Nas últimas 24 horas:</p><ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>
+      <p>Para ver o que houve, abra o n8n em <b>Executions</b>. Se continuar, chega outro aviso daqui a 30 minutos.</p>`),
+  };
+}
+
+// Do que está anotado na tabela "avisos" para o texto que sai
+function montarAviso({ tipo, alvo, conteudo, solicitacao, falhas }, { negocio, link }) {
+  if (tipo === 'f') return avisoDeFalha(falhas ?? [], { negocio });
+  if (tipo === 'h') return avisoDeAtendente({ telefone: alvo, nome: conteudo?.nome }, { negocio, link });
+  if (!solicitacao) throw new Error(`Pedido ${alvo} não encontrado`);
+  return avisoDePedido(solicitacao, { negocio, link });
+}
+
 // ---------- Páginas da equipe ----------
 
 function pagina(titulo, corpo) {
@@ -149,7 +169,7 @@ function paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {
 
 const PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');
 
-function painel(itens) {
+function painel(itens, { falhas = [], avisos_presos: presos = 0 } = {}) {
   const pedidos = itens.filter((i) => i.tipo === 'p');
   const humanos = itens.filter((i) => i.tipo === 'h');
   const linha = (texto, link) => `<li><a href="${escapar(link)}">${escapar(texto)}</a></li>`;
@@ -161,6 +181,7 @@ function painel(itens) {
     }).join('') || '<li>Nenhum 🎉</li>'}</ul>
     <h2>Clientes esperando uma pessoa (${humanos.length})</h2>
     <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>
+    ${falhas.length || presos ? `<div class="caixa aviso"><b>Falhas nas últimas 24 horas</b><ul>${falhas.map((f) => `<li>${escapar(`${f.onde}: ${f.erro} (${f.vezes}x)`)}</li>`).join('')}${presos ? `<li>${presos} aviso(s) para a equipe ainda não saíram. O bot continua tentando.</li>` : ''}</ul></div>` : ''}
     <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);
 }
 
@@ -189,7 +210,7 @@ function custoDoMes(enviadas, { franquia, preco, orcamento }) {
   return { enviadas, faltamGratis: Math.max(0, franquia - enviadas), custo, alertas };
 }
 
-function resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], painelUrl }) {
+function resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, avisosDaPlanilha = [], falhas = 0, painelUrl }) {
   const porStatus = (st) => solicitacoes.filter((s) => s.status === st).length;
   const aceitas = solicitacoes.filter((s) => s.status === 'confirmada');
   const linhas = [
@@ -198,7 +219,7 @@ function resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, a
     `Esperando resposta, de qualquer dia: ${pendentes}`,
     `WhatsApp no mês: ${enviadas} mensagens enviadas; ${custo.faltamGratis} grátis restantes; custo estimado ${reais(custo.custo)}`,
   ];
-  const alertas = [...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];
+  const alertas = [...(falhas > 0 ? [`O bot teve ${falhas} falha(s) nas últimas 24 horas. Veja no painel.`] : []), ...custo.alertas, ...avisosDaPlanilha.map((a) => `Planilha: ${a}`)];
   return {
     assunto: `📊 Resumo de ${dia} · ${negocio.nome}${alertas.length > 0 ? ' · ⚠️ atenção' : ''}`,
     texto: [...linhas, ...(alertas.length ? ['', 'Atenção:', ...alertas] : []), '', `Painel: ${painelUrl}`].join('\n'),
@@ -207,4 +228,4 @@ function resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, a
   };
 }
 
-module.exports = { rotulo, textoDaDecisao, escapar, oQueAssinar, validadeDoLink, montarLink, linkValido, avisoDePedido, avisoDeAtendente, paginaDoPedido, paginaDoAtendente, paginaDeResultado, PAGINA_INVALIDA, painel, respostaAoCliente, custoDoMes, resumoDoDia }; // @so-testes
+module.exports = { rotulo, textoDaDecisao, escapar, oQueAssinar, validadeDoLink, montarLink, linkValido, avisoDePedido, avisoDeAtendente, montarAviso, paginaDoPedido, paginaDoAtendente, paginaDeResultado, PAGINA_INVALIDA, painel, respostaAoCliente, custoDoMes, resumoDoDia }; // @so-testes

@@ -20,6 +20,10 @@ DELETE FROM sessoes WHERE telefone = :'cliente';
 DELETE FROM atendimento_humano WHERE telefone = :'cliente';
 DELETE FROM caixa_simulador WHERE telefone = :'cliente';
 DELETE FROM fila_atendimento WHERE telefone = :'cliente';
+DELETE FROM avisos WHERE alvo = :'cliente';
+UPDATE mensagens_processadas SET telefone = NULL, mensagem = NULL,
+  situacao = CASE WHEN situacao IN ('recebida', 'atendendo') THEN 'desistiu' ELSE situacao END
+WHERE telefone = :'cliente';
 \echo 'conversa e contadores: apagados'
 
 -- O histórico de execuções do n8n guarda as mensagens

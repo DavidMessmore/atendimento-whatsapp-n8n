@@ -37,9 +37,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "-- Uma mensagem de cada vez por cliente: duas quase juntas não se atrapalham\nWITH antigas AS (\n  DELETE FROM fila_atendimento WHERE chegou_em < now() - interval '1 hour'\n)\nINSERT INTO fila_atendimento (telefone) VALUES ($1) RETURNING id;",
+        "query": "-- Uma mensagem de cada vez por cliente: duas quase juntas não se atrapalham\nWITH antigas AS (\n  DELETE FROM fila_atendimento WHERE chegou_em < now() - interval '1 hour'\n)\nINSERT INTO fila_atendimento (telefone, mensagem_id) VALUES ($1, $2) RETURNING id;",
         "options": {
-          "queryReplacement": "={{ [$json.telefone] }}"
+          "queryReplacement": "={{ [$json.telefone, $json.mensagem.id ?? ''] }}"
         }
       },
       "credentials": {
@@ -419,19 +419,25 @@
           "mappingMode": "defineBelow",
           "value": {
             "para": "equipe",
+            "aviso": "={{ String($json.dados[0].aviso) }}",
             "telefone": "",
             "canal": "",
-            "resposta": "={{ ({}) }}",
-            "tipo": "p",
-            "pronto": "={{ ({}) }}",
-            "alvo": "={{ String($json.dados[0].id) }}",
-            "nome": ""
+            "resposta": "={{ ({}) }}"
           },
           "matchingColumns": [],
           "schema": [
             {
               "id": "para",
               "displayName": "para",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "aviso",
+              "displayName": "aviso",
               "required": false,
               "defaultMatch": false,
               "display": true,
@@ -464,42 +470,6 @@
               "display": true,
               "canBeUsedToMatch": true,
               "type": "object"
-            },
-            {
-              "id": "tipo",
-              "displayName": "tipo",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "string"
-            },
-            {
-              "id": "pronto",
-              "displayName": "pronto",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "object"
-            },
-            {
-              "id": "alvo",
-              "displayName": "alvo",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "string"
-            },
-            {
-              "id": "nome",
-              "displayName": "nome",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "string"
             }
           ]
         },
@@ -519,9 +489,9 @@
       ],
       "parameters": {
         "operation": "executeQuery",
-        "query": "WITH sessao AS (\n  INSERT INTO sessoes (telefone, estado, carrinho, atualizado_em)\n  VALUES ($1, $2, $3::jsonb, now())\n  ON CONFLICT (telefone) DO UPDATE\n  SET estado = excluded.estado, carrinho = excluded.carrinho, atualizado_em = excluded.atualizado_em\n  RETURNING estado\n), chamou AS (\n  INSERT INTO atendimento_humano (telefone, ativo, desde, motivo)\n  SELECT $1, true, now(), 'pediu atendente' WHERE $4 = 'chamar'\n  ON CONFLICT (telefone) DO UPDATE SET ativo = true, desde = now()\n), liberou AS (\n  UPDATE atendimento_humano SET ativo = false WHERE telefone = $1 AND $4 = 'liberar'\n), saiu AS (\n  DELETE FROM fila_atendimento WHERE id = $5  -- libera a próxima mensagem deste cliente\n)\nSELECT estado FROM sessao;",
+        "query": "WITH sessao AS (\n  INSERT INTO sessoes (telefone, estado, carrinho, atualizado_em)\n  VALUES ($1, $2, $3::jsonb, now())\n  ON CONFLICT (telefone) DO UPDATE\n  SET estado = excluded.estado, carrinho = excluded.carrinho, atualizado_em = excluded.atualizado_em\n  RETURNING estado\n), chamou AS (\n  INSERT INTO atendimento_humano (telefone, ativo, desde, motivo)\n  SELECT $1, true, now(), 'pediu atendente' WHERE $4 = 'chamar'\n  ON CONFLICT (telefone) DO UPDATE SET ativo = true, desde = now()\n), liberou AS (\n  UPDATE atendimento_humano SET ativo = false WHERE telefone = $1 AND $4 = 'liberar'\n), saiu AS (\n  DELETE FROM fila_atendimento WHERE id = $5  -- libera a próxima mensagem deste cliente\n)\nSELECT estado,\n  CASE WHEN $4 = 'chamar' THEN anotar_aviso('h', $1, jsonb_build_object('nome', $6::text)) END AS aviso\nFROM sessao;",
         "options": {
-          "queryReplacement": "={{ (({ telefone, estado, carrinho }, atendente) => [telefone, estado, JSON.stringify(carrinho), atendente ?? '', $('Entrar na fila').first().json.id])($('2. Montar resposta').first().json.nova_sessao, $('2. Montar resposta').first().json.atendente) }}"
+          "queryReplacement": "={{ (({ telefone, estado, carrinho }, atendente) => [telefone, estado, JSON.stringify(carrinho), atendente ?? '', $('Entrar na fila').first().json.id, $('Quando for chamado').first().json.mensagem.nome_perfil ?? ''])($('2. Montar resposta').first().json.nova_sessao, $('2. Montar resposta').first().json.atendente) }}"
         }
       },
       "credentials": {
@@ -584,19 +554,25 @@
           "mappingMode": "defineBelow",
           "value": {
             "para": "equipe",
+            "aviso": "={{ String($json.aviso) }}",
             "telefone": "",
             "canal": "",
-            "resposta": "={{ ({}) }}",
-            "tipo": "h",
-            "pronto": "={{ ({}) }}",
-            "alvo": "={{ $('Quando for chamado').first().json.telefone }}",
-            "nome": "={{ $('Quando for chamado').first().json.mensagem.nome_perfil ?? '' }}"
+            "resposta": "={{ ({}) }}"
           },
           "matchingColumns": [],
           "schema": [
             {
               "id": "para",
               "displayName": "para",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "aviso",
+              "displayName": "aviso",
               "required": false,
               "defaultMatch": false,
               "display": true,
@@ -629,42 +605,6 @@
               "display": true,
               "canBeUsedToMatch": true,
               "type": "object"
-            },
-            {
-              "id": "tipo",
-              "displayName": "tipo",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "string"
-            },
-            {
-              "id": "pronto",
-              "displayName": "pronto",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "object"
-            },
-            {
-              "id": "alvo",
-              "displayName": "alvo",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "string"
-            },
-            {
-              "id": "nome",
-              "displayName": "nome",
-              "required": false,
-              "defaultMatch": false,
-              "display": true,
-              "canBeUsedToMatch": true,
-              "type": "string"
             }
           ]
         },
@@ -933,6 +873,7 @@
     }
   },
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "errorWorkflow": "responsavel00001"
   }
 }

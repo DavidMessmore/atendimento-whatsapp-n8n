@@ -84,3 +84,20 @@ test('reserva e agendamento: palavras certas para a equipe e para o cliente', ()
   assert.match(a.paginaDoPedido({ ...reserva, status: 'confirmada' }, {}), /Esta reserva já foi <b>aceito/);
   assert.match(a.painel([{ tipo: 'p', solicitacao: 'reserva', ...reserva, tipo_: 0, link: 'x' }].map(({ tipo_, ...i }) => ({ ...i, tipo: 'p' }))), /Reserva nº 9 · Bia · Mesa para 4 pessoas · para 19\/12 às 20:00/);
 });
+
+test('aviso anotado vira o texto certo', () => {
+  const opcoes = { negocio, link: 'http://x' };
+  assert.match(a.montarAviso({ tipo: 'p', alvo: '7', solicitacao: pedido }, opcoes).assunto, /Pedido nº 7/);
+  assert.match(a.montarAviso({ tipo: 'h', alvo: '55009', conteudo: { nome: 'Ana' } }, opcoes).assunto, /Ana quer falar/);
+  assert.throws(() => a.montarAviso({ tipo: 'p', alvo: '9', solicitacao: null }, opcoes), /não encontrado/);
+  const falha = a.montarAviso({ tipo: 'f', falhas: [{ onde: 'enviar', erro: 'caiu <b>', vezes: 3, execucao: '12' }] }, opcoes);
+  assert.match(falha.texto, /enviar: caiu <b> \(3x, execução 12\)/);
+  assert.ok(falha.html.includes('caiu &lt;b&gt;'));
+});
+
+test('painel e resumo mostram as falhas', () => {
+  assert.ok(!a.painel([]).includes('Falhas'));
+  assert.match(a.painel([], { falhas: [{ onde: 'enviar', erro: 'caiu', vezes: 2 }], avisos_presos: 1 }), /enviar: caiu \(2x\)[\s\S]*1 aviso/);
+  const custo = a.custoDoMes(0, { franquia: 1000, preco: 0, orcamento: 0 });
+  assert.match(a.resumoDoDia({ negocio, dia: '17/12', solicitacoes: [], pendentes: 0, enviadas: 0, custo, falhas: 2, painelUrl: 'x' }).texto, /teve 2 falha/);
+});

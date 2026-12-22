@@ -6,9 +6,9 @@ const path = require('node:path');
 
 const [pasta] = process.argv.slice(2);
 let pendentes = fs.readdirSync(pasta).filter((arquivo) => arquivo.endsWith('.json')).map((arquivo) => {
-  const texto = fs.readFileSync(path.join(pasta, arquivo), 'utf8');
-  const { id, name } = JSON.parse(texto);
-  return { id, nome: name, texto };
+  const { id, name, nodes } = JSON.parse(fs.readFileSync(path.join(pasta, arquivo), 'utf8'));
+  // Só os nós: o aviso de falha (settings.errorWorkflow) não conta como chamada
+  return { id, nome: name, texto: JSON.stringify(nodes) };
 });
 while (pendentes.length > 0) {
   const livres = pendentes.filter((atual) => !pendentes.some((outro) => outro !== atual && atual.texto.includes(outro.id)));
