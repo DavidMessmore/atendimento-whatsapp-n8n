@@ -32,7 +32,9 @@ test('lê texto, botão, lista e o que ainda não entendemos', () => {
     msg({ type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'cat:1:Pães', title: 'Pães' } } }),
     msg({ type: 'audio', text: undefined }),
   ]);
-  assert.deepEqual(lidas[0], { mensagem_id: 'wamid.1', telefone: '5500900000001', mensagem: { texto: 'oi', nome_perfil: 'Ana', canal: 'whatsapp' } });
+  assert.deepEqual(lidas.map(({ texto }) => texto), ['oi', 'Finalizar', 'Pães', '[áudio]'], 'o que a equipe lê na conversa');
+  assert.equal(ler([msg({ type: 'image', image: { caption: 'esse bolo' } })])[0].texto, '[foto] esse bolo');
+  assert.deepEqual(lidas[0], { mensagem_id: 'wamid.1', telefone: '5500900000001', texto: 'oi', mensagem: { texto: 'oi', nome_perfil: 'Ana', canal: 'whatsapp' } });
   assert.equal(lidas[1].mensagem.id_do_botao, 'finalizar');
   assert.equal(lidas[2].mensagem.id_do_botao, 'cat:1:Pães');
   assert.equal(lidas[3].mensagem.nao_suportada, true);
@@ -67,7 +69,13 @@ test('triagem: repetida, atendente, limite do dia e áudio', () => {
   const decidir = (extra, mensagem = { texto: 'oi' }) => triagem({ ...registro, mensagem, ...extra }, 60);
   assert.equal(decidir({}).acao, 'atender');
   assert.equal(decidir({ nova: false }).acao, 'ignorar');
-  assert.match(decidir({ enviadas: 60 }).resposta.texto, /limite/);
+  const noLimite = decidir({ enviadas: 60 });
+  assert.match(noLimite.resposta.texto, /limite/);
+  assert.equal(noLimite.chamar, true, 'chama uma pessoa de verdade');
+  assert.deepEqual(decidir({ enviadas: 61 }), { acao: 'ignorar', chamar: true }, 'se a equipe devolveu ao bot, chama de novo');
+  // Uma pessoa está atendendo: o bot não se mete, nem com foto nem com limite
+  assert.deepEqual(decidir({ humano: true }, { nao_suportada: true }), { acao: 'atender' }, 'quem fica em silêncio é o motor');
+  assert.deepEqual(decidir({ humano: true, enviadas: 60 }), { acao: 'ignorar' });
   assert.equal(decidir({ enviadas: 61 }).acao, 'ignorar');
   assert.match(decidir({}, { nao_suportada: true }).resposta.texto, /áudios/);
 });

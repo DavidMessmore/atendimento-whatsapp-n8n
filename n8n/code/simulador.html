@@ -72,7 +72,7 @@
         pequeno.textContent = descricao;
         botao.append(pequeno);
       }
-      botao.onclick = () => enviar({ id_do_botao: id }, titulo);
+      botao.onclick = () => enviar({ id_do_botao: id, titulo }, titulo);
       el.append(botao);
     }
     conversa.append(el);

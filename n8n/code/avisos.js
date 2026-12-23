@@ -97,14 +97,21 @@ function avisoDePedido(s, { negocio, link }) {
   };
 }
 
-function avisoDeAtendente({ telefone, nome }, { negocio, link }) {
+const QUEM = { cliente: 'Cliente', bot: 'Bot', equipe: 'Equipe' };
+
+// "h": o cliente quer uma pessoa. "m": ele escreveu de novo e está esperando.
+function avisoDeAtendente({ telefone, nome, motivo, conversa = [], deNovo = false }, { negocio, link }) {
   const cliente = `${nome || 'Cliente'} (${telefone})`;
+  const limite = motivo === 'chegou ao limite do dia';
+  const oque = deNovo ? 'respondeu e está esperando vocês' : limite ? 'chegou ao limite de mensagens automáticas do dia' : 'pediu para falar com uma pessoa';
+  const linhas = (conversa ?? []).map(({ de, texto }) => `${QUEM[de] ?? de}: ${String(texto).slice(0, 300)}`);
   return {
-    assunto: `🙋 ${nome || 'Um cliente'} quer falar com uma pessoa`,
-    texto: [`Na ${negocio.nome}, ${cliente} pediu para falar com uma pessoa.`, 'O bot ficou em silêncio com esse cliente.', '', `Devolver ao bot: ${link}`].join('\n'),
-    html: pagina('Cliente quer falar com uma pessoa', `
-      <p><b>${escapar(cliente)}</b> pediu atendimento humano. O bot ficou em silêncio com esse cliente.</p>
-      <p><a class="botao" href="${escapar(link)}">Devolver ao bot</a></p>`),
+    assunto: deNovo ? `💬 ${nome || telefone} respondeu` : `🙋 ${nome || 'Um cliente'} ${limite ? 'precisa de' : 'quer falar com'} uma pessoa`,
+    texto: [`Na ${negocio.nome}, ${cliente} ${oque}.`, 'O bot está em silêncio com esse cliente.', '', ...linhas, '', `Ler e responder: ${link}`].join('\n'),
+    html: pagina(deNovo ? 'O cliente respondeu' : 'Cliente esperando uma pessoa', `
+      <p><b>${escapar(cliente)}</b> ${oque}. O bot está em silêncio com esse cliente.</p>
+      ${linhas.length ? `<ul>${linhas.map((l) => `<li>${escapar(l)}</li>`).join('')}</ul>` : ''}
+      <p><a class="botao" href="${escapar(link)}">Ler e responder</a></p>`),
   };
 }
 
@@ -121,15 +128,16 @@ function avisoDeFalha(falhas, { negocio }) {
 }
 
 // O cliente não recebeu: sem este aviso, a equipe acharia que está tudo certo
-function avisoDeNaoRecebeu({ mensagem, solicitacao }, { negocio }) {
+function avisoDeNaoRecebeu({ mensagem, solicitacao }, { negocio, link }) {
   const cliente = `${solicitacao?.nome ?? 'Cliente'} (${mensagem?.telefone ?? ''})`;
   const oque = solicitacao ? `a resposta: ${rotulo(solicitacao)}` : 'uma mensagem nossa';
   const linhas = [`Motivo: ${mensagem?.motivo ?? ''}.`, ...(mensagem?.texto ? [`A mensagem era: ${mensagem.texto}`] : []), 'Fale com o cliente de outro jeito, por exemplo por telefone.'];
   return {
     assunto: `⚠️ ${solicitacao?.nome ?? mensagem?.telefone ?? 'Um cliente'} não recebeu ${solicitacao ? `a resposta (${rotulo(solicitacao)})` : 'uma mensagem'}`,
-    texto: [`Na ${negocio.nome}, ${cliente} não recebeu ${oque}.`, '', ...linhas].join('\n'),
+    texto: [`Na ${negocio.nome}, ${cliente} não recebeu ${oque}.`, '', ...linhas, '', `Ver a conversa: ${link}`].join('\n'),
     html: pagina('O cliente não recebeu', `
-      <p><b>${escapar(cliente)}</b> não recebeu ${escapar(oque)}.</p>${linhas.map((l) => `<p>${escapar(l).replace(/\n/g, '<br>')}</p>`).join('')}`),
+      <p><b>${escapar(cliente)}</b> não recebeu ${escapar(oque)}.</p>${linhas.map((l) => `<p>${escapar(l).replace(/\n/g, '<br>')}</p>`).join('')}
+      <p><a class="botao" href="${escapar(link)}">Ver a conversa</a></p>`),
   };
 }
 
@@ -139,10 +147,10 @@ function destinoDoLink({ tipo, alvo, conteudo }) {
 }
 
 // Do que está anotado na tabela "avisos" para o texto que sai
-function montarAviso({ tipo, alvo, conteudo, solicitacao, mensagem, falhas }, { negocio, link }) {
-  if (tipo === 'n') return avisoDeNaoRecebeu({ mensagem, solicitacao }, { negocio });
+function montarAviso({ tipo, alvo, conteudo, solicitacao, mensagem, falhas, conversa, nome }, { negocio, link }) {
+  if (tipo === 'n') return avisoDeNaoRecebeu({ mensagem, solicitacao }, { negocio, link });
   if (tipo === 'f') return avisoDeFalha(falhas ?? [], { negocio });
-  if (tipo === 'h') return avisoDeAtendente({ telefone: alvo, nome: conteudo?.nome }, { negocio, link });
+  if (tipo === 'h' || tipo === 'm') return avisoDeAtendente({ telefone: alvo, nome: conteudo?.nome || nome, motivo: conteudo?.motivo, conversa, deNovo: tipo === 'm' }, { negocio, link });
   if (!solicitacao) throw new Error(`Pedido ${alvo} não encontrado`);
   return avisoDePedido(solicitacao, { negocio, link });
 }
@@ -153,7 +161,8 @@ function pagina(titulo, corpo) {
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapar(titulo)}</title>
 <style>body{font-family:system-ui,sans-serif;max-width:560px;margin:24px auto;padding:0 16px;color:#222}h1{font-size:1.3em}
 .botao,button{display:inline-block;padding:10px 18px;border-radius:8px;border:0;background:#1f6f4a;color:#fff;font-size:1em;text-decoration:none;cursor:pointer}
-button.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}</style>
+button.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}.caixa{border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0}.aviso{color:#a33}
+.conversa{max-height:55vh;overflow:auto;background:#f4f1ea;border-radius:8px;padding:8px}.balao{background:#fff;border-radius:8px;padding:8px 12px;margin:8px 20% 8px 0;overflow-wrap:anywhere}.balao.bot,.balao.equipe{margin:8px 0 8px 20%;background:#dcf3e4}.balao.bot{background:#eceff1}</style>
 </head><body><h1>${escapar(titulo)}</h1>${corpo}</body></html>`;
 }
 
@@ -174,11 +183,26 @@ function paginaDoPedido(s, campos, lotado = false) {
     </form>`);
 }
 
-function paginaDoAtendente({ telefone, ativo }, campos) {
-  const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type="hidden" name="${nome}" value="${escapar(valor)}">`).join('');
-  return pagina('Atendimento humano', ativo
-    ? `<p>O bot está em silêncio com <b>${escapar(telefone)}</b>.</p><form method="post">${ocultos}<button name="decisao" value="devolver">Devolver ao bot</button></form>`
-    : `<p>O bot já está atendendo <b>${escapar(telefone)}</b> normalmente.</p>`);
+// A conversa com um cliente. O que a equipe escreve sai pelo número da empresa.
+function paginaDaConversa({ telefone, nome, ativo, conversa = [], pode_responder: podeResponder }, campos) {
+  const ocultos = Object.entries(campos).map(([campo, valor]) => `<input type="hidden" name="${campo}" value="${escapar(valor)}">`).join('');
+  const baloes = conversa.map((m) => `<div class="balao ${escapar(m.de)}"><small>${QUEM[m.de] ?? ''} · ${quando(m.criada_em)}</small><br>${escapar(m.texto).replace(/\n/g, '<br>')}${m.situacao === 'falhou' ? `<br><small class="aviso">⚠️ Não chegou: ${escapar(m.motivo)}</small>` : ''}</div>`).join('');
+  const caixa = podeResponder
+    ? `<label>Sua resposta<br><textarea id="resposta" name="resposta" maxlength="4000" placeholder="Escreva como se fosse no WhatsApp"></textarea></label>
+      <p><button name="decisao" value="responder">Enviar</button>`
+    : '<p class="aviso">Passaram 24 horas desde a última mensagem do cliente. O WhatsApp só deixa responder quando ele escrever de novo. Se for urgente, ligue.</p><p>';
+  return pagina(`Conversa com ${nome || telefone}`, `
+    <p>${escapar(telefone)} · ${ativo ? 'O bot está <b>em silêncio</b>: quem responde é você.' : 'O <b>bot está atendendo</b>. Se você responder, ele fica em silêncio.'}</p>
+    <div class="conversa">${baloes || '<p>Nenhuma mensagem guardada.</p>'}</div>
+    <form method="post" class="caixa">${ocultos}${caixa}
+      ${ativo ? '<button name="decisao" value="devolver" class="recusar">Devolver ao bot</button>' : ''}</p></form>
+    <p><small>A página se atualiza sozinha quando a caixa está vazia.</small></p>
+    <script>
+      const c = document.querySelector('.conversa'); c.scrollTop = c.scrollHeight;
+      let enviando = false;
+      document.querySelector('form').onsubmit = (e) => { if (enviando) e.preventDefault(); enviando = true; };
+      setInterval(() => { const r = document.getElementById('resposta'); if (!enviando && !(r && r.value)) location.reload(); }, 15000);
+    </script>`);
 }
 
 function paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {
@@ -200,7 +224,7 @@ function painel(itens, { falhas = [], avisos_presos: presos = 0, nao_receberam: 
       return linha(`${TIPOS[p.solicitacao]?.nome ?? 'Pedido'} nº ${p.id} · ${p.nome ?? ''} · ${oque} · para ${quando(p.data_hora_desejada)}`, p.link);
     }).join('') || '<li>Nenhum 🎉</li>'}</ul>
     <h2>Clientes esperando uma pessoa (${humanos.length})</h2>
-    <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>
+    <ul>${humanos.map((h) => linha(`${h.nome ? `${h.nome} · ` : ''}${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>
     ${semReceber.length ? `<h2>Não receberam a nossa mensagem (${semReceber.length})</h2>
     <ul>${semReceber.map((n) => `<li>${escapar(`${n.telefone} · ${n.solicitacao ? `resposta do nº ${n.solicitacao} · ` : ''}${n.motivo ?? ''}`)}</li>`).join('')}</ul>` : ''}
     ${falhas.length || presos ? `<div class="caixa aviso"><b>Falhas nas últimas 24 horas</b><ul>${falhas.map((f) => `<li>${escapar(`${f.onde}: ${f.erro} (${f.vezes}x)`)}</li>`).join('')}${presos ? `<li>${presos} aviso(s) para a equipe ainda não saíram. O bot continua tentando.</li>` : ''}</ul></div>` : ''}
@@ -250,4 +274,4 @@ function resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, a
   };
 }
 
-module.exports = { rotulo, textoDaDecisao, escapar, oQueAssinar, validadeDoLink, montarLink, linkValido, avisoDePedido, avisoDeAtendente, montarAviso, destinoDoLink, paginaDoPedido, paginaDoAtendente, paginaDeResultado, PAGINA_INVALIDA, painel, respostaAoCliente, custoDoMes, resumoDoDia }; // @so-testes
+module.exports = { rotulo, textoDaDecisao, escapar, oQueAssinar, validadeDoLink, montarLink, linkValido, avisoDePedido, avisoDeAtendente, montarAviso, destinoDoLink, paginaDoPedido, paginaDaConversa, paginaDeResultado, PAGINA_INVALIDA, painel, respostaAoCliente, custoDoMes, resumoDoDia }; // @so-testes

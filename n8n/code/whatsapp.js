@@ -33,6 +33,15 @@ function lerMensagem(m) {
   return { nao_suportada: true }; // áudio, foto, figurinha, localização...
 }
 
+// O que a equipe vê na conversa. Fotos e áudios aparecem só pelo nome.
+const MIDIAS = { image: 'foto', audio: 'áudio', video: 'vídeo', document: 'documento', sticker: 'figurinha', location: 'localização', contacts: 'contato' };
+function emTexto(m) {
+  const toque = m.interactive?.button_reply ?? m.interactive?.list_reply;
+  if (toque) return toque.title ?? toque.id;
+  if (m.type === 'text') return m.text?.body ?? '';
+  return [`[${MIDIAS[m.type] ?? 'mensagem que o bot não lê'}]`, m[m.type]?.caption].filter(Boolean).join(' ');
+}
+
 // Um aviso pode trazer várias mensagens, ou nenhuma (ex.: "entregue", "lida")
 function lerAviso(aviso, { numeroId, agora }) {
   const limite = new Date(agora).getTime() / 1000 - HORAS_DA_JANELA * 3600;
@@ -50,6 +59,7 @@ function lerAviso(aviso, { numeroId, agora }) {
       return {
         mensagem_id: m.id,
         telefone: cliente,
+        texto: emTexto(m),
         mensagem: { ...lerMensagem(m), nome_perfil: contato?.profile?.name, canal: 'whatsapp' },
       };
     })
@@ -79,12 +89,15 @@ function lerNaoEntregues(aviso, { numeroId }) {
 }
 
 // Decide antes de chamar o motor. A mensagem e os números vêm do banco.
-function triagem({ nova, mensagem, enviadas }, maximo) {
-  // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode
-  // escrever "menu" para voltar ao bot)
-  if (!nova || enviadas > maximo) return { acao: 'ignorar' };
+function triagem({ nova, mensagem, enviadas, humano }, maximo) {
+  if (!nova) return { acao: 'ignorar' };
+  // Uma pessoa está atendendo: o motor fica quieto, até com foto e áudio. Só
+  // fala se o cliente escrever "menu" (e se ainda houver limite no dia).
+  if (humano) return { acao: enviadas < maximo ? 'atender' : 'ignorar' };
+  // "chamar" passa a conversa para uma pessoa
+  if (enviadas > maximo) return { acao: 'ignorar', chamar: true };
   if (enviadas === maximo) {
-    return { acao: 'responder', resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Uma pessoa da equipe continua por aqui.' } };
+    return { acao: 'responder', chamar: true, resposta: { tipo: 'texto', texto: 'Por hoje, cheguei ao meu limite de mensagens automáticas 😊 Já chamei uma pessoa da equipe para continuar por aqui.' } };
   }
   if (mensagem.nao_suportada) {
     return { acao: 'responder', resposta: { tipo: 'botoes', texto: 'Ainda não entendo áudios, fotos e figurinhas 😅 Pode escrever ou tocar no botão?', botoes: [{ id: 'menu', titulo: 'Ver menu' }] } };

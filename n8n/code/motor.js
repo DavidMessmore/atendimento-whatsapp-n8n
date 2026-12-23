@@ -806,8 +806,12 @@ const TELAS = {
 
   // O bot avisa a equipe e fica quieto com este cliente até alguém devolver,
   // o prazo de HORAS_ATENDENTE passar ou o cliente escrever "menu".
-  atendente: () => ({
-    ...tela('atendente', texto('Pronto! Chamei uma pessoa da equipe 🙋 Ela continua a conversa por aqui assim que puder.\n\nSe quiser voltar ao atendimento automático, escreva *menu*.')),
+  atendente: ({ negocio, agora }) => ({
+    ...tela('atendente', texto(juntar(
+      `Pronto! Chamei uma pessoa da equipe 🙋 ${estaAberto(negocio, agora) ? 'Ela continua a conversa por aqui assim que puder.' : 'Agora estamos fechados: ela responde por aqui assim que abrirmos.'}`,
+      'Pode ir escrevendo o que precisa, que ela já lê tudo.',
+      'Se quiser voltar ao atendimento automático, escreva *menu*.',
+    ))),
     atendente: 'chamar',
   }),
 

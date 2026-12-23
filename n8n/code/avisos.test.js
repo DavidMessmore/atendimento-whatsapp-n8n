@@ -31,7 +31,7 @@ test('nada que veio do cliente vira HTML', () => {
   assert.ok(html.includes('href="http://x/?a=1&amp;b=&quot;2&quot;"'));
   assert.match(texto, /2x Baguete: R\$ 19,00\nTotal: R\$ 19,00\nEntregar em: Rua "A" 10 - Centro\nPara: 17\/12 às 17:30/);
   assert.match(assunto, /Pedido nº 7: R\$ 19,00/);
-  for (const pagina of [a.paginaDoPedido(pedido, { t: 'p' }), a.paginaDoAtendente({ telefone: '<b>', ativo: true }, {}), a.painel([{ tipo: 'p', ...pedido, link: 'x' }])]) {
+  for (const pagina of [a.paginaDoPedido(pedido, { t: 'p' }), a.paginaDaConversa({ telefone: '<b>', nome: '<script>', ativo: true, pode_responder: true, conversa: [{ de: 'cliente', texto: '<img src=x>', situacao: 'falhou', motivo: '<i>' }] }, {}).replace(/<script>\s+const c[\s\S]*<\/script>/, ''), a.painel([{ tipo: 'p', ...pedido, link: 'x' }])]) {
     assert.ok(!pagina.includes("<script>") && !pagina.includes("<b><b>"));
   }
 });
@@ -113,4 +113,23 @@ test('cliente não recebeu: diz quem, o quê e por quê', () => {
   assert.ok(!a.paginaDeResultado({ titulo: 'x', feito: 'x', clienteAvisado: true }).includes('já recebeu'));
   assert.deepEqual(a.destinoDoLink({ tipo: 'n', alvo: 'wamid.1', conteudo: { telefone: '55009' } }), { tipo: 'h', alvo: '55009' });
   assert.deepEqual(a.destinoDoLink({ tipo: 'p', alvo: '7' }), { tipo: 'p', alvo: '7' });
+});
+
+test('conversa: a equipe responde só dentro das 24 horas', () => {
+  const conversa = [{ de: 'cliente', texto: 'Oi <img src=x>\ntudo bem?' }, { de: 'equipe', texto: 'Oi!', situacao: 'falhou', motivo: 'x' }];
+  const aberta = a.paginaDaConversa({ telefone: '55009', nome: 'Ana', ativo: true, pode_responder: true, conversa }, { t: 'h' });
+  assert.match(aberta, /Conversa com Ana[\s\S]*value="responder"[\s\S]*value="devolver"/);
+  assert.ok(aberta.includes('Oi &lt;img src=x&gt;<br>tudo bem?') && aberta.includes('Não chegou: x'));
+  const fechada = a.paginaDaConversa({ telefone: '55009', ativo: false, pode_responder: false }, {});
+  assert.ok(/Passaram 24 horas/.test(fechada) && !fechada.includes('value="responder"') && !fechada.includes('value="devolver"'));
+});
+
+test('aviso de atendente: leva o que o cliente escreveu', () => {
+  const conversa = [{ de: 'cliente', texto: 'e o meu <b>bolo</b>?' }, { de: 'bot', texto: 'Oi' }];
+  const opcoes = { negocio, link: 'http://x' };
+  const pediu = a.montarAviso({ tipo: 'h', alvo: '55009', conteudo: { nome: 'Ana', motivo: 'pediu atendente' }, conversa }, opcoes);
+  assert.match(pediu.texto, /pediu para falar[\s\S]*Cliente: e o meu <b>bolo<\/b>\?\nBot: Oi[\s\S]*Ler e responder: http:\/\/x/);
+  assert.ok(pediu.html.includes('&lt;b&gt;bolo'));
+  assert.equal(a.montarAviso({ tipo: 'm', alvo: '55009', conteudo: {}, nome: 'Ana', conversa }, opcoes).assunto, '💬 Ana respondeu');
+  assert.match(a.montarAviso({ tipo: 'h', alvo: '55009', conteudo: { motivo: 'chegou ao limite do dia' } }, opcoes).texto, /limite de mensagens/);
 });

@@ -364,9 +364,16 @@ roteiro('atendente: bot fica quieto, mas o cliente volta escrevendo menu', () =>
   c.escrever('alô?');
   assert.deepEqual(c.saida.respostas, []);
   assert.equal(c.saida.atendente, null);
+  c.enviar({ nao_suportada: true });
+  assert.deepEqual(c.saida.respostas, [], 'nem foto quebra o silêncio');
   c.escrever('menu');
   assert.equal(c.saida.atendente, 'liberar');
   assert.match(c.texto, /Como posso ajudar/);
+});
+
+roteiro('atendente com a loja fechada: não promete resposta agora', () => {
+  assert.match(novoCliente().escrever('atendente').texto, /assim que puder/);
+  assert.match(novoCliente({ agora: '2026-12-16T23:00:00.000-03:00' }).escrever('atendente').texto, /estamos fechados: ela responde por aqui assim que abrirmos/);
 });
 
 roteiro('pedido guarda de onde veio', () => {

@@ -29,7 +29,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const { telefone, texto, id_do_botao, nome_perfil } = $json.body ?? {};\nlet erro = '';\nif (!/^\\d{10,15}$/.test(String(telefone ?? ''))) erro = 'telefone: só números, com DDI e DDD';\nelse if (typeof texto !== 'string' && typeof id_do_botao !== 'string') erro = 'envie texto ou id_do_botao';\nreturn [{ json: { erro, telefone: String(telefone), mensagem: { texto, id_do_botao, nome_perfil, canal: 'simulador' } } }];\n"
+        "jsCode": "const { telefone, texto, id_do_botao, titulo, nome_perfil } = $json.body ?? {};\nlet erro = '';\nif (!/^\\d{10,15}$/.test(String(telefone ?? ''))) erro = 'telefone: só números, com DDI e DDD';\nelse if (typeof texto !== 'string' && typeof id_do_botao !== 'string') erro = 'envie texto ou id_do_botao';\nreturn [{ json: { erro, telefone: String(telefone), escrito: String(texto ?? titulo ?? id_do_botao ?? ''), mensagem: { texto, id_do_botao, nome_perfil, canal: 'simulador' } } }];\n"
       }
     },
     {
@@ -67,11 +67,34 @@
     },
     {
       "id": "no-4",
+      "name": "Guardar na conversa",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        680,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT anotar_do_cliente($1, $2, 'simulador', NULL, $3::int) AS aviso;",
+        "options": {
+          "queryReplacement": "={{ [$json.telefone, $json.escrito, Number($env.HORAS_ATENDENTE) || 12] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-5",
       "name": "Atender mensagem",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.2,
       "position": [
-        680,
+        900,
         -100
       ],
       "parameters": {
@@ -84,8 +107,8 @@
         "workflowInputs": {
           "mappingMode": "defineBelow",
           "value": {
-            "telefone": "={{ $json.telefone }}",
-            "mensagem": "={{ $json.mensagem }}"
+            "telefone": "={{ $('Conferir pedido').first().json.telefone }}",
+            "mensagem": "={{ $('Conferir pedido').first().json.mensagem }}"
           },
           "matchingColumns": [],
           "schema": [
@@ -113,24 +136,47 @@
       }
     },
     {
-      "id": "no-5",
+      "id": "no-6",
+      "name": "Guardar a resposta",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1120,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO conversas (telefone, de, texto, canal)\nSELECT $1, 'bot', r->>'texto', 'simulador' FROM jsonb_array_elements($2::jsonb) r;",
+        "options": {
+          "queryReplacement": "={{ [$('Conferir pedido').first().json.telefone, JSON.stringify($json.respostas)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "bancoApp00000001",
+          "name": "Banco do atendimento (app)"
+        }
+      }
+    },
+    {
+      "id": "no-7",
       "name": "Devolver respostas",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
       "position": [
-        900,
+        1340,
         -100
       ],
       "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ $json }}",
+        "responseBody": "={{ $('Atender mensagem').first().json }}",
         "options": {
           "responseCode": 200
         }
       }
     },
     {
-      "id": "no-6",
+      "id": "no-8",
       "name": "Devolver erro",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
@@ -147,7 +193,7 @@
       }
     },
     {
-      "id": "no-7",
+      "id": "no-9",
       "name": "GET simulador",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -164,7 +210,7 @@
       "webhookId": "simulador"
     },
     {
-      "id": "no-8",
+      "id": "no-10",
       "name": "Mostrar a tela de chat",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
@@ -174,7 +220,7 @@
       ],
       "parameters": {
         "respondWith": "text",
-        "responseBody": "<!-- @arquivo simulador.html (edite em n8n/code/, não aqui) -->\n<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Simulador de atendimento</title>\n<style>\n  * { box-sizing: border-box; }\n  body { margin: 0; height: 100vh; display: flex; justify-content: center; background: #d8d4cc; font: 16px/1.4 system-ui, sans-serif; color: #1c2422; }\n  main { width: 100%; max-width: 440px; height: 100%; display: flex; flex-direction: column; background: #efe9df; }\n  header { padding: 12px 16px; background: #1f5f52; color: #fff; display: flex; justify-content: space-between; align-items: center; gap: 12px; }\n  header strong { display: block; }\n  header small { opacity: .85; }\n  #conversa { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 8px; }\n  .balao { max-width: 85%; padding: 8px 12px; border-radius: 10px; background: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }\n  .cliente { align-self: flex-end; background: #d3f0c8; }\n  .erro { background: #fbdcd7; }\n  .nota { align-self: center; text-align: center; background: #fdf1c4; font-size: 14px; }\n  .opcoes { max-width: 85%; display: flex; flex-direction: column; gap: 4px; }\n  button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; }\n  button:focus-visible, input:focus-visible { outline: 3px solid #1f5f52; outline-offset: 1px; }\n  .opcoes button { padding: 9px 12px; background: #fff; color: #17594c; text-align: left; font-weight: 600; }\n  .opcoes button:hover { background: #e4f3ee; }\n  .opcoes small { display: block; color: #56615e; font-weight: 400; }\n  form { display: flex; gap: 8px; padding: 10px 12px; background: #e2dccf; }\n  input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border: 1px solid #b9b2a3; border-radius: 8px; background: #fff; color: inherit; }\n  form button, header button { padding: 8px 14px; background: #1f5f52; color: #fff; }\n  header button { background: #fff; color: #17594c; font-size: 14px; white-space: nowrap; }\n</style>\n</head>\n<body>\n<main>\n  <header>\n    <div><strong>Simulador de atendimento</strong><small id=\"numero\"></small></div>\n    <button id=\"novo\" type=\"button\">Novo cliente</button>\n  </header>\n  <div id=\"conversa\" aria-live=\"polite\"></div>\n  <form>\n    <input id=\"texto\" placeholder=\"Escreva como se fosse o cliente\" aria-label=\"Mensagem\" autocomplete=\"off\">\n    <button>Enviar</button>\n  </form>\n</main>\n<script>\n  const conversa = document.getElementById('conversa');\n  const campo = document.getElementById('texto');\n  let telefone;\n  let enviadas; // mensagens do bot: é o que a Meta cobra\n  let fila = Promise.resolve(); // uma mensagem de cada vez, na ordem\n\n  function balao(texto, classe) {\n    const el = document.createElement('div');\n    el.className = `balao ${classe}`;\n    // *negrito* como no WhatsApp, sem interpretar HTML\n    texto.split(/(\\*[^*\\n]+\\*)/).forEach((parte) => {\n      const negrito = /^\\*[^*\\n]+\\*$/.test(parte);\n      const no = document.createElement(negrito ? 'strong' : 'span');\n      no.textContent = negrito ? parte.slice(1, -1) : parte;\n      el.append(no);\n    });\n    conversa.append(el);\n  }\n\n  function opcoes(lista) {\n    const el = document.createElement('div');\n    el.className = 'opcoes';\n    for (const { id, titulo, descricao } of lista) {\n      const botao = document.createElement('button');\n      botao.type = 'button';\n      botao.textContent = titulo;\n      if (descricao) {\n        const pequeno = document.createElement('small');\n        pequeno.textContent = descricao;\n        botao.append(pequeno);\n      }\n      botao.onclick = () => enviar({ id_do_botao: id }, titulo);\n      el.append(botao);\n    }\n    conversa.append(el);\n  }\n\n  function enviar(mensagem, mostrar) {\n    const quem = telefone;\n    balao(mostrar, 'cliente');\n    conversa.scrollTop = conversa.scrollHeight;\n    fila = fila.then(async () => {\n      try {\n        const r = await fetch('simular', {\n          method: 'POST',\n          headers: { 'Content-Type': 'application/json' },\n          body: JSON.stringify({ telefone: quem, nome_perfil: 'Cliente Teste', ...mensagem }),\n        });\n        const corpo = await r.json();\n        if (quem !== telefone) return; // trocou de cliente no meio do caminho\n        if (!r.ok) throw new Error(corpo.erro || corpo.message);\n        for (const resposta of corpo.respostas) {\n          balao(resposta.texto, '');\n          contar(enviadas + 1);\n          opcoes(resposta.opcoes || resposta.botoes || []);\n        }\n        const salva = corpo.solicitacao_salva;\n        if (salva) balao(`Só no simulador: solicitação nº ${salva.id} gravada no banco, com status \"${salva.status}\".`, 'nota');\n      } catch (erro) {\n        balao(`Erro: ${erro.message}. Veja a aba Executions no n8n.`, 'erro');\n      }\n      conversa.scrollTop = conversa.scrollHeight;\n    });\n  }\n\n  // Respostas que chegam depois (ex.: a equipe aceitou o pedido)\n  setInterval(() => {\n    const quem = telefone;\n    fila = fila.then(async () => {\n      try {\n        const r = await fetch(`simular-caixa?telefone=${encodeURIComponent(quem)}`);\n        const { respostas } = await r.json();\n        if (quem !== telefone) return;\n        for (const resposta of respostas) {\n          balao(resposta.texto, '');\n          contar(enviadas + 1);\n          opcoes(resposta.opcoes || resposta.botoes || []);\n        }\n        if (respostas.length) conversa.scrollTop = conversa.scrollHeight;\n      } catch { /* tenta de novo daqui a pouco */ }\n    });\n  }, 4000);\n\n  function contar(total) {\n    enviadas = total;\n    document.getElementById('numero').textContent = `${telefone} · mensagens do bot: ${enviadas}`;\n  }\n\n  function novoCliente() {\n    // DDD 00 não existe: nunca será o telefone de alguém\n    telefone = `55009${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;\n    contar(0);\n    conversa.replaceChildren();\n    enviar({ texto: 'Oi' }, 'Oi');\n    campo.focus();\n  }\n\n  document.getElementById('novo').onclick = novoCliente;\n  document.querySelector('form').onsubmit = (evento) => {\n    evento.preventDefault();\n    const texto = campo.value.trim();\n    if (!texto) return;\n    campo.value = '';\n    enviar({ texto }, texto);\n  };\n  novoCliente();\n</script>\n</body>\n</html>\n<!-- @fim -->\n",
+        "responseBody": "<!-- @arquivo simulador.html (edite em n8n/code/, não aqui) -->\n<!DOCTYPE html>\n<html lang=\"pt-BR\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Simulador de atendimento</title>\n<style>\n  * { box-sizing: border-box; }\n  body { margin: 0; height: 100vh; display: flex; justify-content: center; background: #d8d4cc; font: 16px/1.4 system-ui, sans-serif; color: #1c2422; }\n  main { width: 100%; max-width: 440px; height: 100%; display: flex; flex-direction: column; background: #efe9df; }\n  header { padding: 12px 16px; background: #1f5f52; color: #fff; display: flex; justify-content: space-between; align-items: center; gap: 12px; }\n  header strong { display: block; }\n  header small { opacity: .85; }\n  #conversa { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 8px; }\n  .balao { max-width: 85%; padding: 8px 12px; border-radius: 10px; background: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }\n  .cliente { align-self: flex-end; background: #d3f0c8; }\n  .erro { background: #fbdcd7; }\n  .nota { align-self: center; text-align: center; background: #fdf1c4; font-size: 14px; }\n  .opcoes { max-width: 85%; display: flex; flex-direction: column; gap: 4px; }\n  button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; }\n  button:focus-visible, input:focus-visible { outline: 3px solid #1f5f52; outline-offset: 1px; }\n  .opcoes button { padding: 9px 12px; background: #fff; color: #17594c; text-align: left; font-weight: 600; }\n  .opcoes button:hover { background: #e4f3ee; }\n  .opcoes small { display: block; color: #56615e; font-weight: 400; }\n  form { display: flex; gap: 8px; padding: 10px 12px; background: #e2dccf; }\n  input { flex: 1; min-width: 0; font: inherit; padding: 9px 12px; border: 1px solid #b9b2a3; border-radius: 8px; background: #fff; color: inherit; }\n  form button, header button { padding: 8px 14px; background: #1f5f52; color: #fff; }\n  header button { background: #fff; color: #17594c; font-size: 14px; white-space: nowrap; }\n</style>\n</head>\n<body>\n<main>\n  <header>\n    <div><strong>Simulador de atendimento</strong><small id=\"numero\"></small></div>\n    <button id=\"novo\" type=\"button\">Novo cliente</button>\n  </header>\n  <div id=\"conversa\" aria-live=\"polite\"></div>\n  <form>\n    <input id=\"texto\" placeholder=\"Escreva como se fosse o cliente\" aria-label=\"Mensagem\" autocomplete=\"off\">\n    <button>Enviar</button>\n  </form>\n</main>\n<script>\n  const conversa = document.getElementById('conversa');\n  const campo = document.getElementById('texto');\n  let telefone;\n  let enviadas; // mensagens do bot: é o que a Meta cobra\n  let fila = Promise.resolve(); // uma mensagem de cada vez, na ordem\n\n  function balao(texto, classe) {\n    const el = document.createElement('div');\n    el.className = `balao ${classe}`;\n    // *negrito* como no WhatsApp, sem interpretar HTML\n    texto.split(/(\\*[^*\\n]+\\*)/).forEach((parte) => {\n      const negrito = /^\\*[^*\\n]+\\*$/.test(parte);\n      const no = document.createElement(negrito ? 'strong' : 'span');\n      no.textContent = negrito ? parte.slice(1, -1) : parte;\n      el.append(no);\n    });\n    conversa.append(el);\n  }\n\n  function opcoes(lista) {\n    const el = document.createElement('div');\n    el.className = 'opcoes';\n    for (const { id, titulo, descricao } of lista) {\n      const botao = document.createElement('button');\n      botao.type = 'button';\n      botao.textContent = titulo;\n      if (descricao) {\n        const pequeno = document.createElement('small');\n        pequeno.textContent = descricao;\n        botao.append(pequeno);\n      }\n      botao.onclick = () => enviar({ id_do_botao: id, titulo }, titulo);\n      el.append(botao);\n    }\n    conversa.append(el);\n  }\n\n  function enviar(mensagem, mostrar) {\n    const quem = telefone;\n    balao(mostrar, 'cliente');\n    conversa.scrollTop = conversa.scrollHeight;\n    fila = fila.then(async () => {\n      try {\n        const r = await fetch('simular', {\n          method: 'POST',\n          headers: { 'Content-Type': 'application/json' },\n          body: JSON.stringify({ telefone: quem, nome_perfil: 'Cliente Teste', ...mensagem }),\n        });\n        const corpo = await r.json();\n        if (quem !== telefone) return; // trocou de cliente no meio do caminho\n        if (!r.ok) throw new Error(corpo.erro || corpo.message);\n        for (const resposta of corpo.respostas) {\n          balao(resposta.texto, '');\n          contar(enviadas + 1);\n          opcoes(resposta.opcoes || resposta.botoes || []);\n        }\n        const salva = corpo.solicitacao_salva;\n        if (salva) balao(`Só no simulador: solicitação nº ${salva.id} gravada no banco, com status \"${salva.status}\".`, 'nota');\n      } catch (erro) {\n        balao(`Erro: ${erro.message}. Veja a aba Executions no n8n.`, 'erro');\n      }\n      conversa.scrollTop = conversa.scrollHeight;\n    });\n  }\n\n  // Respostas que chegam depois (ex.: a equipe aceitou o pedido)\n  setInterval(() => {\n    const quem = telefone;\n    fila = fila.then(async () => {\n      try {\n        const r = await fetch(`simular-caixa?telefone=${encodeURIComponent(quem)}`);\n        const { respostas } = await r.json();\n        if (quem !== telefone) return;\n        for (const resposta of respostas) {\n          balao(resposta.texto, '');\n          contar(enviadas + 1);\n          opcoes(resposta.opcoes || resposta.botoes || []);\n        }\n        if (respostas.length) conversa.scrollTop = conversa.scrollHeight;\n      } catch { /* tenta de novo daqui a pouco */ }\n    });\n  }, 4000);\n\n  function contar(total) {\n    enviadas = total;\n    document.getElementById('numero').textContent = `${telefone} · mensagens do bot: ${enviadas}`;\n  }\n\n  function novoCliente() {\n    // DDD 00 não existe: nunca será o telefone de alguém\n    telefone = `55009${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;\n    contar(0);\n    conversa.replaceChildren();\n    enviar({ texto: 'Oi' }, 'Oi');\n    campo.focus();\n  }\n\n  document.getElementById('novo').onclick = novoCliente;\n  document.querySelector('form').onsubmit = (evento) => {\n    evento.preventDefault();\n    const texto = campo.value.trim();\n    if (!texto) return;\n    campo.value = '';\n    enviar({ texto }, texto);\n  };\n  novoCliente();\n</script>\n</body>\n</html>\n<!-- @fim -->\n",
         "options": {
           "responseHeaders": {
             "entries": [
@@ -188,7 +234,7 @@
       }
     },
     {
-      "id": "no-9",
+      "id": "no-11",
       "name": "GET simular-caixa",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
@@ -205,7 +251,7 @@
       "webhookId": "simular-caixa"
     },
     {
-      "id": "no-10",
+      "id": "no-12",
       "name": "Tirar da caixa",
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.6,
@@ -228,7 +274,7 @@
       }
     },
     {
-      "id": "no-11",
+      "id": "no-13",
       "name": "Devolver a caixa",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
@@ -245,8 +291,8 @@
       }
     },
     {
-      "id": "no-12",
-      "name": "Nota 12",
+      "id": "no-14",
+      "name": "Nota 14",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
@@ -287,7 +333,7 @@
       "main": [
         [
           {
-            "node": "Atender mensagem",
+            "node": "Guardar na conversa",
             "type": "main",
             "index": 0
           }
@@ -301,7 +347,29 @@
         ]
       ]
     },
+    "Guardar na conversa": {
+      "main": [
+        [
+          {
+            "node": "Atender mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "Atender mensagem": {
+      "main": [
+        [
+          {
+            "node": "Guardar a resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar a resposta": {
       "main": [
         [
           {

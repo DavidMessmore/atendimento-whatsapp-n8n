@@ -67,3 +67,21 @@ DO $$ BEGIN
   ASSERT anotar_nao_entregue('novo', '5500900000002', 'x') IS NOT NULL, 'chegou antes de anotarmos o envio';
   ASSERT (SELECT count(*) = 4 FROM conversas WHERE situacao = 'falhou');
 END $$;
+
+\echo '- com uma pessoa atendendo, a equipe sabe que o cliente respondeu'
+DO $$
+DECLARE
+  t text := '5500900000009';
+BEGIN
+  ASSERT anotar_do_cliente(t, 'oi', 'whatsapp', 'c1', 12) IS NULL, 'com o bot atendendo, não avisa';
+  ASSERT chamar_atendente(t, 'Ana', 'pediu') IS NOT NULL;
+  ASSERT com_atendente(t, 12);
+  ASSERT anotar_do_cliente(t, 'tem alguém?', 'whatsapp', 'c2', 12) IS NULL, 'acabou de sair o primeiro aviso';
+  UPDATE avisos SET criado_em = now() - interval '11 minutes' WHERE alvo = t;
+  ASSERT anotar_do_cliente(t, 'menu', 'whatsapp', 'c3', 12) IS NULL, 'está só voltando para o bot';
+  ASSERT anotar_do_cliente(t, 'alô?', 'whatsapp', 'c4', 12) IS NOT NULL;
+  ASSERT anotar_do_cliente(t, 'alô?', 'whatsapp', 'c4', 12) IS NULL, 'mensagem repetida';
+  ASSERT (SELECT count(*) = 4 FROM conversas WHERE telefone = t);
+  UPDATE atendimento_humano SET desde = now() - interval '13 hours' WHERE telefone = t;
+  ASSERT NOT com_atendente(t, 12), 'depois do prazo, o bot volta';
+END $$;

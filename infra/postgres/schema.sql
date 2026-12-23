@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS atendimento_humano (
   desde     timestamptz NOT NULL DEFAULT now(),
   motivo    text
 );
+ALTER TABLE atendimento_humano ADD COLUMN IF NOT EXISTS nome text;
 
 -- Fila por cliente: a mensagem seguinte só é atendida quando a anterior termina
 CREATE TABLE IF NOT EXISTS fila_atendimento (
@@ -116,6 +117,8 @@ CREATE TABLE IF NOT EXISTS uso (
   enviadas   integer NOT NULL DEFAULT 0,
   PRIMARY KEY (dia, telefone)
 );
+-- Das enviadas, quantas foram escritas por uma pessoa: não contam no limite do bot
+ALTER TABLE uso ADD COLUMN IF NOT EXISTS equipe integer NOT NULL DEFAULT 0;
 
 -- ---------- Conversas ----------
 -- Fica por DIAS_DE_CONVERSA dias (padrão 30) e depois é apagado sozinho.
@@ -132,13 +135,14 @@ CREATE TABLE IF NOT EXISTS conversas (
   motivo       text,
   solicitacao  text                          -- se é a resposta de um pedido, o número dele
 );
+ALTER TABLE conversas ADD COLUMN IF NOT EXISTS canal text NOT NULL DEFAULT 'whatsapp';
 CREATE INDEX IF NOT EXISTS conversas_telefone_idx ON conversas (telefone, id);
 CREATE INDEX IF NOT EXISTS conversas_criada_em_idx ON conversas (criada_em);
 
 -- ---------- Avisos para a equipe ----------
 -- Todo aviso é anotado aqui antes de sair. Se o e-mail estiver fora do ar,
 -- ele continua anotado e o workflow "equipe" tenta de novo.
--- tipo: p = pedido novo, h = cliente quer uma pessoa, f = falha no bot,
+-- tipo: p = pedido novo, h = cliente quer uma pessoa, m = ele escreveu de novo, f = falha no bot,
 --       n = o cliente não recebeu uma mensagem,
 --       pronto = texto já montado (resumo do dia)
 CREATE TABLE IF NOT EXISTS avisos (
@@ -179,6 +183,12 @@ BEGIN
   IF o_tipo = 'n' AND o_conteudo->>'importante' IS DISTINCT FROM 'true' AND EXISTS (
     SELECT 1 FROM avisos WHERE tipo = 'n' AND criado_em > now() - interval '1 hour'
       AND conteudo->>'telefone' = o_conteudo->>'telefone'
+  ) THEN
+    RETURN NULL;
+  END IF;
+  -- Cliente conversando com uma pessoa: um aviso a cada 10 minutos, não um por mensagem
+  IF o_tipo = 'm' AND EXISTS (
+    SELECT 1 FROM avisos WHERE tipo IN ('m', 'h') AND alvo = o_alvo AND criado_em > now() - interval '10 minutes'
   ) THEN
     RETURN NULL;
   END IF;
@@ -317,4 +327,39 @@ BEGIN
   END IF;
   RETURN anotar_aviso('n', o_wamid, jsonb_build_object(
     'telefone', c.telefone, 'importante', c.solicitacao IS NOT NULL OR c.de = 'equipe'));
+END $$;
+
+-- ---------- Atendimento por uma pessoa ----------
+-- O bot fica quieto com este cliente e a equipe é avisada
+CREATE OR REPLACE FUNCTION chamar_atendente(o_telefone text, o_nome text, o_motivo text)
+RETURNS bigint LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO atendimento_humano (telefone, ativo, desde, motivo, nome)
+  VALUES (o_telefone, true, now(), o_motivo, nullif(o_nome, ''))
+  ON CONFLICT (telefone) DO UPDATE
+  SET ativo = true, desde = now(), motivo = excluded.motivo, nome = coalesce(excluded.nome, atendimento_humano.nome);
+  RETURN anotar_aviso('h', o_telefone, jsonb_build_object('nome', o_nome, 'motivo', o_motivo));
+END $$;
+
+-- Uma pessoa está atendendo? Vale por HORAS_ATENDENTE; depois o bot volta sozinho
+CREATE OR REPLACE FUNCTION com_atendente(o_telefone text, horas integer)
+RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM atendimento_humano
+    WHERE telefone = o_telefone AND ativo AND desde > now() - make_interval(hours => horas)
+  );
+$$;
+
+-- Guarda o que o cliente escreveu. Se uma pessoa estiver atendendo, avisa que
+-- ele respondeu (menos quando ele só está voltando para o bot).
+CREATE OR REPLACE FUNCTION anotar_do_cliente(o_telefone text, o_texto text, o_canal text, o_wamid text, horas integer)
+RETURNS bigint LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO conversas (telefone, de, texto, canal, wamid)
+  VALUES (o_telefone, 'cliente', left(coalesce(o_texto, ''), 4096), o_canal, o_wamid)
+  ON CONFLICT (wamid) DO NOTHING;
+  IF NOT FOUND OR NOT com_atendente(o_telefone, horas) OR lower(trim(o_texto)) IN ('menu', 'cancelar', 'ver menu') THEN
+    RETURN NULL;
+  END IF;
+  RETURN anotar_aviso('m', o_telefone);
 END $$;
