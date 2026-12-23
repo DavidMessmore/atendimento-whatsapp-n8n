@@ -132,6 +132,8 @@ Status: `aguardando_confirmacao → confirmada → concluida`, ou `recusada` / `
 - `mensagens_processadas`: id da mensagem do WhatsApp (a Meta pode reenviar).
 - `atendimento_humano`: telefone, ativo, desde, motivo.
 - `caixa_simulador`: respostas que chegam depois para quem está no simulador (ex.: "pedido confirmado"). A tela busca e apaga.
+- `conversas`: o que cliente, bot e equipe escreveram, por `DIAS_DE_CONVERSA` dias (padrão 30), com a situação da entrega.
+- `avisos` e `falhas`: avisos à equipe (saíram ou não) e o que deu errado nos últimos 30 dias.
 - `uso`: contagem de mensagens por dia (para o dono ver o movimento e para os limites).
 
 ---
@@ -152,13 +154,14 @@ Fluxo do modo **pedido**:
 
 Modo **reserva/agendamento**: serviço (ou "mesa para quantas pessoas") → dia (próximos 7 dias com vaga) → horário livre (pela `agenda`, descontando as solicitações já confirmadas) → nome → resumo → confirmar → mesmo caminho dos passos 7 e 8.
 - **Como ficou na Fase 6:** 6 mensagens só com toques, ou 4 escrevendo tudo de uma vez (`4 pessoas, sábado 20h`). O nome vem do perfil do WhatsApp; o bot só pergunta se ele não vier. As solicitações **esperando resposta também seguram a vaga**, não só as confirmadas. A vaga é conferida de novo no "Enviar".
-- **Limites conhecidos:** cada horário conta só as próprias vagas (uma reserva das 20h não ocupa as 20h30) e serviços diferentes não dividem vagas. Dois clientes que enviem no mesmo instante podem pedir a mesma última vaga; a equipe decide.
+- **Limites conhecidos:** cada horário conta só as próprias vagas (uma reserva das 20h não ocupa as 20h30) e serviços diferentes não dividem vagas. *(Corrigido em 22/12/2026: a vaga é conferida dentro do banco, um cliente de cada vez, e de novo no Aceitar.)*
 - **Corrigido na Fase 6:** a página de resultado da equipe ficava em branco quando a linha da solicitação não existia mais na planilha.
 
 Outros:
 - **Ver cardápio completo** (só se `cardapio_url` existir): envia o link com uma frase curta. Para catálogos grandes, o perfil pode desligar o pedido dentro do chat e deixar só o link + dúvidas + atendente.
 - **Dúvidas:** todas as `respostas` da planilha numa mensagem só; se não couberem, lista para escolher.
 - **Falar com atendente:** liga o modo humano e avisa a equipe; o bot para de responder aquele número até a equipe tocar em **Devolver ao bot** (link do aviso ou painel), o cliente escrever *menu* ou passar `HORAS_ATENDENTE` (padrão 12). *(Fase 5: o `#bot <telefone>` pelo WhatsApp virou esse link, porque os avisos saem por e-mail.)*
+  - **Como ficou em 22/12/2026 (padrão do mercado: mesmo número, com histórico, bot em pausa):** o aviso traz as últimas mensagens e um link que abre a conversa. A equipe responde por ali e a mensagem sai pelo número da empresa, até 24 horas depois da última mensagem do cliente. Enquanto isso o bot não responde nem a foto nem a áudio. Chegar ao limite do dia (`MAX_MSGS_POR_NUMERO_DIA`) também chama uma pessoa.
 - **Texto livre** que o menu não entende: "Não entendi 😅" + menu principal. *(No Plano IA, é aqui que a IA entra.)*
 - **Fora do horário:** avisa o horário e permite só encomendas/agendamentos futuros.
 - Palavras-chave sempre ativas: `menu`, `cancelar`, `atendente`.
@@ -183,6 +186,7 @@ Roteiro de leitura: [docs/COMO-FUNCIONA.md](../COMO-FUNCIONA.md).
 1. **`whatsapp-entrada`:** webhook da Meta (com verificação), ignora status, deduplica, checa modo humano, chama o **motor do menu** e envia a resposta.
    - **Como ficou na Fase 4:** são dois. O `whatsapp-entrada` recebe e confere a **assinatura** da Meta (`WHATSAPP_APP_SECRET`); o `whatsapp-responder` cuida de cada mensagem. Cliente com nome de usuário pode vir **sem telefone**: aí o código de usuário da Meta faz o papel do telefone. Se algo falhar, o cliente recebe um "tente de novo".
    - **Fila por cliente (Fase 8):** mensagens quase juntas do mesmo cliente são atendidas uma de cada vez, pela tabela `fila_atendimento`. Se uma falhar no caminho, a próxima espera no máximo 30 segundos.
+   - **Sem perder mensagem (22/12/2026):** a mensagem é guardada antes do 200; se não der para guardar, responde 500 e a Meta repete. A que parar no meio é retomada a cada 2 minutos, até 3 vezes. O status `failed` da Meta vira aviso à equipe.
 2. **`motor-menu`** (sub-workflow): recebe `{telefone, mensagem, sessao}` e devolve `{respostas[], nova_sessao}`. É uma **máquina de estados** com a lógica em nós *Code* cujo código fica em `n8n/code/` **com testes**. É chamado pelos dois canais abaixo.
 3. **`simulador`:** `POST /webhook/simular` com `{telefone, texto | id_do_botao}` → mesma lógica, devolve JSON. É assim que quase tudo é testado, sem WhatsApp.
 4. **`responsavel`:** trata as respostas do responsável (Aceitar/Recusar, `#bot`).
@@ -191,6 +195,7 @@ Roteiro de leitura: [docs/COMO-FUNCIONA.md](../COMO-FUNCIONA.md).
 5. **`resumo-diario`:** agendado; manda ao responsável as solicitações do dia, o total e as pendentes.
    - **Como ficou na Fase 5:** sai na hora `RESUMO_HORA` (padrão 20h) com pedidos do dia, pendentes, mensagens do mês, custo estimado, alertas (80% da franquia, orçamento) e linhas ignoradas da planilha. `/webhook/resumo-agora` manda na hora (só no computador).
 6. **Sub-workflows de dados** (seção 5.1).
+7. **Falhas (22/12/2026):** todos os workflows apontam para o `equipe` como *error workflow*. Todo aviso é anotado em `avisos` antes de sair e tentado de novo se o canal falhar.
 
 ---
 
@@ -246,6 +251,7 @@ Roteiro de leitura: [docs/COMO-FUNCIONA.md](../COMO-FUNCIONA.md).
 1. Testes do código do motor (`n8n/code/*.test.js`): transições de estado, cálculo do total e da taxa, antecedência, horários livres, paginação de listas. Os roteiros **contam as mensagens do bot** e mostram a média por conversa; o "pedido completo" falha se passar de 6 (seção 8.1).
 2. **Roteiros de conversa** em `tests/roteiros/*.json` (pelo menos 15, cobrindo os 3 perfis) e o script `scripts/testar-roteiros.ps1`, que os roda pelo **simulador** e mostra um placar, com a média de mensagens do bot por conversa. Exemplos: pedido completo; carrinho com 3 itens e alteração; encomenda sem antecedência suficiente; reserva em horário lotado; atendente; mensagem repetida; sessão expirada; fora do horário.
 3. **Teste de adaptador:** os mesmos roteiros passam com `DATA_SOURCE=sheets` e com `DATA_SOURCE=postgres`.
+4. **Regras do banco (22/12/2026):** `infra/postgres/testes.sql` testa pedido repetido, última vaga, avisos e conversas. `scripts/testar.ps1` roda tudo, num banco separado.
 
 ---
 
@@ -284,6 +290,7 @@ Documentar em `docs/IMPLANTACAO.md`:
 
 - Dados de exemplo **fictícios**; nenhum telefone ou nome real em arquivos, prints ou GIFs.
 - Guardar só o necessário; script `scripts/apagar-cliente.ps1 <telefone>` apaga sessões e dados pessoais das solicitações daquele número, **inclusive na aba `solicitacoes` da planilha**.
+- Conversas apagadas sozinhas depois de `DIAS_DE_CONVERSA` dias (padrão 30).
 - Mensagem de boas-vindas com um aviso curto de privacidade (texto no perfil do negócio).
 
 ## Roadmap (fora do escopo agora)

@@ -3,7 +3,9 @@
 . (Join-Path $PSScriptRoot '_comum.ps1')
 
 Write-Host 'Regras do bot...'
-Invoke-Compose exec -T n8n sh -c 'node --test --test-reporter=dot /projeto/n8n/code/*.test.js'
+# Num container à parte, que some no fim: os testes leem também os dados de exemplo
+$exemplos = (Join-Path $Raiz 'dados\exemplos') + ':/projeto/dados/exemplos:ro'
+Invoke-Compose run --rm --no-deps -T -v $exemplos --entrypoint sh n8n -c 'node --test --test-reporter=dot /projeto/n8n/code/*.test.js'
 
 Write-Host 'Regras do banco...'
 $usuario = Get-ValorEnv 'POSTGRES_USER'

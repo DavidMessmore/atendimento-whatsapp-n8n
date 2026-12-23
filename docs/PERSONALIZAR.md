@@ -62,6 +62,8 @@ Outras peças opcionais:
 - **Cardápio por link:** preencha `cardapio_url` e use a ação `cardapio_completo`.
 - **Planilha ou banco:** `.\scripts\trocar-fonte.ps1 sheets` ou `postgres`.
 - **Aviso à equipe:** `AVISOS_CANAL` no `.env`: `email`, `webhook` (Slack e parecidos) ou `nenhum` (só o painel).
+- **Aviso de falha para outra pessoa:** por padrão, vai para a equipe. Para mandar a quem cuida do bot, use `"avisos": { "emails": ["equipe@..."], "emails_de_falha": ["suporte@..."] }`.
+- **Conversas guardadas:** `DIAS_DE_CONVERSA` no `.env` (padrão 30). Depois disso, são apagadas sozinhas.
 
 ## 4. Pedidos que exigem mexer no n8n
 
@@ -72,6 +74,10 @@ Não vêm prontos, mas cada um tem um lugar certo para entrar:
 | Aviso em outro lugar (Telegram, WhatsApp do dono) | workflow `enviar`, nó **Canal da equipe?**: um ramo novo com o nó do serviço |
 | Outra fonte de dados (o sistema do cliente) | workflow `dados`, nó **Qual a fonte?**: um ramo novo que devolva os mesmos campos |
 | Outra tela ou pergunta | `n8n/code/motor.js`, com teste |
+
+### Se a equipe de atendimento for grande
+
+A página de conversa serve para uma ou poucas pessoas. Ela não divide clientes entre atendentes nem mostra fotos. Para mais que isso, o caminho comum é uma caixa de entrada pronta, ligada ao mesmo número, como o [Chatwoot](https://www.chatwoot.com/) (código aberto) ou um serviço pago. É outra instalação e outro custo: combine antes com o cliente.
 
 Sobre o **WhatsApp do dono**: se ele não escreveu para o bot nas últimas 24 horas, a Meta só aceita um modelo de mensagem aprovado, que é cobrado.
 

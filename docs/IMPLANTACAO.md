@@ -104,6 +104,7 @@ Ele pede os 4 dados da Meta (o [README](../README.md#ligar-no-whatsapp-de-verdad
 - [ ] Um pedido completo chega no e-mail da equipe
 - [ ] O link do e-mail abre no celular, e Aceitar avisa o cliente
 - [ ] "Falar com atendente" faz o bot parar e avisa a equipe
+- [ ] A resposta escrita na página da conversa chega no celular, e **Devolver ao bot** funciona
 - [ ] Horários, preços e taxas conferidos com o dono
 - [ ] Existe uma cópia do `.env` fora do servidor
 
@@ -149,10 +150,17 @@ No PC: `.\scripts\apagar-cliente.ps1 5571999990000`. Use DDI + DDD + número. Se
 | A cada 3 meses | Testar um backup com `restaurar` em outra máquina |
 | Versão nova do projeto | `./scripts/vps.sh atualizar` (faz backup antes) |
 
+### Vigilância externa
+
+O bot avisa quando algo falha nele. Mas, se o servidor inteiro cair, ele não consegue avisar ninguém. Para isso, use um vigia de fora, como o UptimeRobot ou o Uptime Kuma em outra máquina:
+
+- Endereço: `https://DOMINIO/webhook/whatsapp`
+- Resposta esperada: **403**. Quer dizer que o bot está no ar e recusou quem não é a Meta. Qualquer outra (404, 502, sem resposta) é problema.
+
 Para mudar horário ou texto, edite o `negocio.json`: vale na próxima mensagem. Depois de mudar o `.env`, rode `ligar`; se mudou o e-mail (`SMTP_*`), rode `publicar`.
 
 ## Se der problema
 
 - **O site não abre ou não tem cadeado:** o domínio ainda não aponta para o servidor, ou as portas 80 e 443 estão fechadas. Veja o motivo com `docker logs atendimento-whatsapp-entrada-1`.
 - **A Meta não aceita o endereço:** primeiro o site precisa abrir com o cadeado. Depois, rode `whatsapp` de novo.
-- **O bot parou de responder:** rode `estado`. Se estiver tudo no ar, o mais comum é o token da Meta ter vencido.
+- **O bot parou de responder:** rode `estado`. Se estiver tudo no ar, o mais comum é o token da Meta ter vencido. O e-mail de falha e o painel dizem o erro.

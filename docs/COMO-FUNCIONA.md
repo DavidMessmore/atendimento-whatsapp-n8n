@@ -15,7 +15,7 @@ O cliente manda mensagem, o bot anota o pedido, e **uma pessoa** aceita ou recus
 | `atender-mensagem` | O cérebro: decide o que responder |
 | `dados` | O arquivo: lê o cardápio e guarda os pedidos |
 | `enviar` | O carteiro: manda mensagem ao cliente e aviso à equipe |
-| `equipe` | O balcão: Aceitar/Recusar, painel e resumo do dia |
+| `equipe` | O balcão: Aceitar/Recusar, conversa com o cliente, painel, resumo do dia e falhas |
 
 ```
 whatsapp-entrada ─┐                       ┌─► dados  (lê o cardápio, grava o pedido)
@@ -46,7 +46,7 @@ Siga só a linha de cima: **POST simular** recebe a mensagem, **Conferir pedido*
 4. **1. Decidir**: o que o cliente quer?
 5. **Precisa de dados?** Se sim, **Buscar dados** chama o workflow `dados`.
 6. **2. Montar resposta**: escreve o texto e os botões.
-7. **Confirmou um pedido?** Se sim, grava e avisa a equipe.
+7. **Confirmou um pedido?** Se sim, grava. **Gravou?** tem três saídas: *nova* avisa a equipe; *repetida* é o mesmo toque de novo, então não faz nada; *lotado* quer dizer que outro cliente pegou a última vaga, e o bot oferece outro horário.
 8. **Salvar sessão** (e sair da fila) e **Devolver respostas**.
 
 Os dois nós numerados são os que pensam. São código com regras fixas, sem IA. O original fica em `n8n/code/`, com testes.
@@ -57,19 +57,45 @@ O primeiro nó pergunta: **É para gravar?** Não: parte de cima, que consulta o
 
 ### 4. `enviar`
 
-O primeiro nó pergunta: **É para o cliente?** Sim: WhatsApp ou simulador. Não: monta o aviso com um link assinado e manda à equipe por e-mail ou webhook.
+O primeiro nó pergunta: **É para o cliente?** Sim: WhatsApp ou simulador. Não: pega o aviso anotado no banco, põe um link assinado e manda à equipe por e-mail ou webhook. Só no fim marca como enviado. Se falhar, o `equipe` tenta de novo.
 
 ### 5. `equipe`
 
-É o maior, mas são três partes separadas:
+É o maior, mas são quatro partes separadas:
 
-1. **Decidir**: a página de Aceitar/Recusar. Antes de tudo, confere se o link é verdadeiro.
+1. **Decidir**: a página de Aceitar/Recusar e a da conversa com o cliente. Antes de tudo, confere se o link é verdadeiro.
 2. **Painel**: a lista do que está esperando.
 3. **Resumo do dia**: roda sozinho uma vez por dia.
+4. **Falhas e avisos atrasados**: quando um workflow quebra, o n8n chama **Quando algo falhar**. A cada 2 minutos, os avisos que não saíram são tentados de novo.
 
 ### 6. `whatsapp-entrada`
 
 Faz o papel do `simulador`, com os cuidados da internet: confere a assinatura da Meta, responde rápido e trata uma mensagem por vez, ignorando as repetidas.
+
+A ordem importa: **primeiro guarda** a mensagem no banco, **depois** responde "ok" à Meta. Se não conseguir guardar, responde erro, e a Meta manda de novo. Se o n8n cair no meio, a parte de baixo (**A cada 2 minutos**) retoma a mensagem.
+
+## Quando uma pessoa atende
+
+1. O cliente toca em *Falar com atendente* (ou chega ao limite de mensagens do dia).
+2. A equipe recebe um aviso com as últimas mensagens e um link.
+3. O link abre a conversa. A resposta escrita ali sai **pelo mesmo número**, e o cliente não troca de conversa.
+4. O bot fica em silêncio até a equipe tocar em **Devolver ao bot**, o cliente escrever *menu* ou passar o prazo (`HORAS_ATENDENTE`, padrão 12).
+
+O WhatsApp só deixa responder até 24 horas depois da última mensagem do cliente. Passou disso, a página explica. Foto e áudio aparecem só como `[foto]` e `[áudio]`.
+
+## Quando algo dá errado
+
+| O que acontece | O que o bot faz |
+|---|---|
+| O banco ou o n8n cai | A Meta manda a mensagem de novo quando voltar |
+| O n8n para no meio de uma mensagem | Retoma sozinho em alguns minutos, até 3 vezes |
+| O e-mail da equipe está fora do ar | O aviso fica guardado e é tentado de novo por umas 16 horas |
+| O cliente toca duas vezes em *Enviar* | Um pedido só |
+| Dois clientes querem a última vaga | Um consegue; o outro recebe outros horários |
+| O WhatsApp não entrega a resposta | A equipe é avisada, com o motivo |
+| Um workflow quebra | Aviso de falha por e-mail, no máximo um a cada 30 minutos, e no painel |
+
+Se o **servidor inteiro** cair, o bot não consegue avisar ninguém. Para isso, veja a vigilância externa no [IMPLANTACAO.md](IMPLANTACAO.md#manutenção).
 
 ## Veja acontecendo
 
