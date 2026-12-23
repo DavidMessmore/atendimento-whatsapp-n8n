@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { conferirDesafio, assinaturaCerta, lerAviso, triagem, paraWhatsApp } = require('./whatsapp.js');
+const { conferirDesafio, assinaturaCerta, lerAviso, lerNaoEntregues, triagem, paraWhatsApp } = require('./whatsapp.js');
 
 const AGORA = '2026-12-16T15:00:00.000-03:00';
 const segundos = new Date(AGORA).getTime() / 1000;
@@ -43,6 +43,16 @@ test('ignora status, reação, mensagem velha, outro número e lixo', () => {
   assert.deepEqual(ler([msg({ type: 'reaction' }), msg({ timestamp: String(segundos - 25 * 3600) })]), []);
   assert.deepEqual(ler([msg()], { metadata: { phone_number_id: 'outro' } }), []);
   for (const lixo of [null, {}, { entry: [{}] }, { entry: [{ changes: [{}] }] }]) assert.deepEqual(lerAviso(lixo, { numeroId: '99', agora: AGORA }), []);
+});
+
+test('mensagem não entregue: só o "failed", com o motivo em português', () => {
+  const status = (extra) => ({ id: 'wamid.9', status: 'failed', recipient_id: '5500900000001', errors: [{ code: 131047, title: 'Re-engagement message' }], ...extra });
+  const lidos = (statuses, numeroId = '99') => lerNaoEntregues(aviso(undefined, { statuses }), { numeroId });
+  assert.deepEqual(lidos([status({ status: 'delivered' }), status()]), [{ wamid: 'wamid.9', telefone: '5500900000001', motivo: 'passaram 24 horas desde a última mensagem do cliente' }]);
+  assert.equal(lidos([status({ errors: [{ code: 1, title: 'Outro' }] })])[0].motivo, 'Outro (código 1)');
+  assert.equal(lidos([status({ errors: undefined })])[0].motivo, 'motivo não informado');
+  assert.deepEqual(lidos([status()], 'outro número'), []);
+  assert.deepEqual(lerNaoEntregues(null, { numeroId: '99' }), []);
 });
 
 test('cliente sem telefone é atendido pelo código de usuário', () => {

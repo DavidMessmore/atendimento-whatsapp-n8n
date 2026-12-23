@@ -20,7 +20,8 @@ DELETE FROM sessoes WHERE telefone = :'cliente';
 DELETE FROM atendimento_humano WHERE telefone = :'cliente';
 DELETE FROM caixa_simulador WHERE telefone = :'cliente';
 DELETE FROM fila_atendimento WHERE telefone = :'cliente';
-DELETE FROM avisos WHERE alvo = :'cliente';
+DELETE FROM conversas WHERE telefone = :'cliente';
+DELETE FROM avisos WHERE alvo = :'cliente' OR conteudo->>'telefone' = :'cliente';
 UPDATE mensagens_processadas SET telefone = NULL, mensagem = NULL,
   situacao = CASE WHEN situacao IN ('recebida', 'atendendo') THEN 'desistiu' ELSE situacao END
 WHERE telefone = :'cliente';

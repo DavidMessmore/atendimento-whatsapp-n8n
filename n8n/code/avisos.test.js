@@ -101,3 +101,16 @@ test('painel e resumo mostram as falhas', () => {
   const custo = a.custoDoMes(0, { franquia: 1000, preco: 0, orcamento: 0 });
   assert.match(a.resumoDoDia({ negocio, dia: '17/12', solicitacoes: [], pendentes: 0, enviadas: 0, custo, falhas: 2, painelUrl: 'x' }).texto, /teve 2 falha/);
 });
+
+test('cliente não recebeu: diz quem, o quê e por quê', () => {
+  const mensagem = { telefone: '5500900000001', motivo: 'passaram 24 horas', texto: 'Oi <b>' };
+  const aviso = a.montarAviso({ tipo: 'n', alvo: 'wamid.1', mensagem, solicitacao: { ...pedido, nome: 'Ana' } }, { negocio });
+  assert.equal(aviso.assunto, '⚠️ Ana não recebeu a resposta (Pedido nº 7)');
+  assert.match(aviso.texto, /Ana \(5500900000001\) não recebeu[\s\S]*Motivo: passaram 24 horas/);
+  assert.ok(aviso.html.includes('Oi &lt;b&gt;'));
+  assert.match(a.montarAviso({ tipo: 'n', mensagem }, { negocio }).assunto, /5500900000001 não recebeu uma mensagem/);
+  assert.match(a.painel([], { nao_receberam: [{ telefone: '55009', motivo: 'x', solicitacao: '7' }] }), /Não receberam[\s\S]*resposta do nº 7/);
+  assert.ok(!a.paginaDeResultado({ titulo: 'x', feito: 'x', clienteAvisado: true }).includes('já recebeu'));
+  assert.deepEqual(a.destinoDoLink({ tipo: 'n', alvo: 'wamid.1', conteudo: { telefone: '55009' } }), { tipo: 'h', alvo: '55009' });
+  assert.deepEqual(a.destinoDoLink({ tipo: 'p', alvo: '7' }), { tipo: 'p', alvo: '7' });
+});

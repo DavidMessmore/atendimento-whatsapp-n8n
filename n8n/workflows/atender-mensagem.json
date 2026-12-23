@@ -422,7 +422,9 @@
             "aviso": "={{ String($json.dados[0].aviso) }}",
             "telefone": "",
             "canal": "",
-            "resposta": "={{ ({}) }}"
+            "resposta": "={{ ({}) }}",
+            "autor": "",
+            "solicitacao": ""
           },
           "matchingColumns": [],
           "schema": [
@@ -470,6 +472,24 @@
               "display": true,
               "canBeUsedToMatch": true,
               "type": "object"
+            },
+            {
+              "id": "autor",
+              "displayName": "autor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "solicitacao",
+              "displayName": "solicitacao",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
             }
           ]
         },
@@ -651,7 +671,9 @@
             "aviso": "={{ String($json.aviso) }}",
             "telefone": "",
             "canal": "",
-            "resposta": "={{ ({}) }}"
+            "resposta": "={{ ({}) }}",
+            "autor": "",
+            "solicitacao": ""
           },
           "matchingColumns": [],
           "schema": [
@@ -699,6 +721,24 @@
               "display": true,
               "canBeUsedToMatch": true,
               "type": "object"
+            },
+            {
+              "id": "autor",
+              "displayName": "autor",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "solicitacao",
+              "displayName": "solicitacao",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
             }
           ]
         },

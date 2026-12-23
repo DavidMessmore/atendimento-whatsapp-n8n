@@ -120,8 +120,27 @@ function avisoDeFalha(falhas, { negocio }) {
   };
 }
 
+// O cliente não recebeu: sem este aviso, a equipe acharia que está tudo certo
+function avisoDeNaoRecebeu({ mensagem, solicitacao }, { negocio }) {
+  const cliente = `${solicitacao?.nome ?? 'Cliente'} (${mensagem?.telefone ?? ''})`;
+  const oque = solicitacao ? `a resposta: ${rotulo(solicitacao)}` : 'uma mensagem nossa';
+  const linhas = [`Motivo: ${mensagem?.motivo ?? ''}.`, ...(mensagem?.texto ? [`A mensagem era: ${mensagem.texto}`] : []), 'Fale com o cliente de outro jeito, por exemplo por telefone.'];
+  return {
+    assunto: `⚠️ ${solicitacao?.nome ?? mensagem?.telefone ?? 'Um cliente'} não recebeu ${solicitacao ? `a resposta (${rotulo(solicitacao)})` : 'uma mensagem'}`,
+    texto: [`Na ${negocio.nome}, ${cliente} não recebeu ${oque}.`, '', ...linhas].join('\n'),
+    html: pagina('O cliente não recebeu', `
+      <p><b>${escapar(cliente)}</b> não recebeu ${escapar(oque)}.</p>${linhas.map((l) => `<p>${escapar(l).replace(/\n/g, '<br>')}</p>`).join('')}`),
+  };
+}
+
+// O link abre o pedido ou, nos outros avisos, a conversa com o cliente
+function destinoDoLink({ tipo, alvo, conteudo }) {
+  return tipo === 'p' ? { tipo, alvo } : { tipo: 'h', alvo: conteudo?.telefone ?? alvo };
+}
+
 // Do que está anotado na tabela "avisos" para o texto que sai
-function montarAviso({ tipo, alvo, conteudo, solicitacao, falhas }, { negocio, link }) {
+function montarAviso({ tipo, alvo, conteudo, solicitacao, mensagem, falhas }, { negocio, link }) {
+  if (tipo === 'n') return avisoDeNaoRecebeu({ mensagem, solicitacao }, { negocio });
   if (tipo === 'f') return avisoDeFalha(falhas ?? [], { negocio });
   if (tipo === 'h') return avisoDeAtendente({ telefone: alvo, nome: conteudo?.nome }, { negocio, link });
   if (!solicitacao) throw new Error(`Pedido ${alvo} não encontrado`);
@@ -164,13 +183,13 @@ function paginaDoAtendente({ telefone, ativo }, campos) {
 
 function paginaDeResultado({ titulo, feito, clienteAvisado, telefone }) {
   return pagina(titulo, `<p>${escapar(feito)}</p>${clienteAvisado
-    ? '<p>O cliente já recebeu a resposta.</p>'
+    ? '<p>Resposta enviada ao cliente. Se o WhatsApp não conseguir entregar, vocês recebem um aviso.</p>'
     : `<p class="aviso">Não consegui avisar o cliente pelo WhatsApp. Fale com ele direto: <b>${escapar(telefone)}</b></p>`}`);
 }
 
 const PAGINA_INVALIDA = pagina('Link inválido', '<p>Este link está errado ou venceu. Abra o pedido pelo painel ou pelo aviso mais recente.</p>');
 
-function painel(itens, { falhas = [], avisos_presos: presos = 0 } = {}) {
+function painel(itens, { falhas = [], avisos_presos: presos = 0, nao_receberam: semReceber = [] } = {}) {
   const pedidos = itens.filter((i) => i.tipo === 'p');
   const humanos = itens.filter((i) => i.tipo === 'h');
   const linha = (texto, link) => `<li><a href="${escapar(link)}">${escapar(texto)}</a></li>`;
@@ -182,6 +201,8 @@ function painel(itens, { falhas = [], avisos_presos: presos = 0 } = {}) {
     }).join('') || '<li>Nenhum 🎉</li>'}</ul>
     <h2>Clientes esperando uma pessoa (${humanos.length})</h2>
     <ul>${humanos.map((h) => linha(`${h.telefone} · desde ${quando(h.desde)}`, h.link)).join('') || '<li>Nenhum</li>'}</ul>
+    ${semReceber.length ? `<h2>Não receberam a nossa mensagem (${semReceber.length})</h2>
+    <ul>${semReceber.map((n) => `<li>${escapar(`${n.telefone} · ${n.solicitacao ? `resposta do nº ${n.solicitacao} · ` : ''}${n.motivo ?? ''}`)}</li>`).join('')}</ul>` : ''}
     ${falhas.length || presos ? `<div class="caixa aviso"><b>Falhas nas últimas 24 horas</b><ul>${falhas.map((f) => `<li>${escapar(`${f.onde}: ${f.erro} (${f.vezes}x)`)}</li>`).join('')}${presos ? `<li>${presos} aviso(s) para a equipe ainda não saíram. O bot continua tentando.</li>` : ''}</ul></div>` : ''}
     <p><small>Esta página só abre neste computador. Atualize para ver os novos.</small></p>`);
 }
@@ -229,4 +250,4 @@ function resumoDoDia({ negocio, dia, solicitacoes, pendentes, enviadas, custo, a
   };
 }
 
-module.exports = { rotulo, textoDaDecisao, escapar, oQueAssinar, validadeDoLink, montarLink, linkValido, avisoDePedido, avisoDeAtendente, montarAviso, paginaDoPedido, paginaDoAtendente, paginaDeResultado, PAGINA_INVALIDA, painel, respostaAoCliente, custoDoMes, resumoDoDia }; // @so-testes
+module.exports = { rotulo, textoDaDecisao, escapar, oQueAssinar, validadeDoLink, montarLink, linkValido, avisoDePedido, avisoDeAtendente, montarAviso, destinoDoLink, paginaDoPedido, paginaDoAtendente, paginaDeResultado, PAGINA_INVALIDA, painel, respostaAoCliente, custoDoMes, resumoDoDia }; // @so-testes

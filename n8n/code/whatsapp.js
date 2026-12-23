@@ -56,6 +56,28 @@ function lerAviso(aviso, { numeroId, agora }) {
     .filter(({ telefone }) => telefone));
 }
 
+// Por que a Meta não entregou. Os códigos mais comuns, em português; nos
+// outros, vai o título que ela manda.
+const MOTIVOS = {
+  131026: 'o WhatsApp não conseguiu entregar neste número',
+  131042: 'a conta da Meta está com problema no pagamento',
+  131047: 'passaram 24 horas desde a última mensagem do cliente',
+};
+
+// A Meta aceita a mensagem na hora e só depois conta que ela falhou
+function lerNaoEntregues(aviso, { numeroId }) {
+  return (aviso?.entry ?? [])
+    .flatMap((entrada) => entrada.changes ?? [])
+    .filter(({ field, value }) => field === 'messages' && value?.metadata?.phone_number_id === numeroId)
+    .flatMap(({ value }) => value.statuses ?? [])
+    .filter(({ id, status }) => id && status === 'failed')
+    .map(({ id, recipient_id, recipient_user_id, errors: [erro] = [] }) => ({
+      wamid: id,
+      telefone: recipient_id ?? recipient_user_id ?? '',
+      motivo: MOTIVOS[erro?.code] ?? `${erro?.title ?? 'motivo não informado'}${erro?.code ? ` (código ${erro.code})` : ''}`,
+    }));
+}
+
 // Decide antes de chamar o motor. A mensagem e os números vêm do banco.
 function triagem({ nova, mensagem, enviadas }, maximo) {
   // Se uma pessoa estiver atendendo, quem decide é o motor (o cliente pode
@@ -89,4 +111,4 @@ function paraWhatsApp(resposta, cliente) {
   return { ...base, type: 'text', text: { body: resposta.texto } };
 }
 
-module.exports = { conferirDesafio, assinaturaCerta, lerAviso, triagem, paraWhatsApp, RESPOSTA_DE_FALHA }; // @so-testes
+module.exports = { conferirDesafio, assinaturaCerta, lerAviso, lerNaoEntregues, triagem, paraWhatsApp, RESPOSTA_DE_FALHA }; // @so-testes

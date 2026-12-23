@@ -54,3 +54,16 @@ BEGIN
   ASSERT (SELECT decidida->>'status' = 'confirmada' FROM decidir_solicitacao(b, 'aceitar_mesmo', '')), 'a equipe pode encaixar';
   ASSERT (SELECT decidida IS NULL AND atual IS NULL FROM decidir_solicitacao('999999', 'aceitar', ''));
 END $$;
+
+\echo '- mensagem que a Meta não entregou: avisa uma vez, e sempre que for resposta de pedido'
+DO $$ BEGIN
+  INSERT INTO conversas (telefone, de, texto, wamid, solicitacao) VALUES
+    ('5500900000001', 'bot', 'menu', 'w1', NULL), ('5500900000001', 'bot', 'menu', 'w2', NULL),
+    ('5500900000001', 'bot', 'confirmado', 'w3', '7');
+  ASSERT anotar_nao_entregue('w1', '5500900000001', 'x') IS NOT NULL;
+  ASSERT anotar_nao_entregue('w1', '5500900000001', 'x') IS NULL, 'o aviso repetido da Meta não conta';
+  ASSERT anotar_nao_entregue('w2', '5500900000001', 'x') IS NULL, 'mesmo cliente, mesma hora';
+  ASSERT anotar_nao_entregue('w3', '5500900000001', 'x') IS NOT NULL, 'resposta de pedido sempre avisa';
+  ASSERT anotar_nao_entregue('novo', '5500900000002', 'x') IS NOT NULL, 'chegou antes de anotarmos o envio';
+  ASSERT (SELECT count(*) = 4 FROM conversas WHERE situacao = 'falhou');
+END $$;

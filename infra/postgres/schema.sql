@@ -117,10 +117,29 @@ CREATE TABLE IF NOT EXISTS uso (
   PRIMARY KEY (dia, telefone)
 );
 
+-- ---------- Conversas ----------
+-- Fica por DIAS_DE_CONVERSA dias (padrão 30) e depois é apagado sozinho.
+-- wamid é o número que o WhatsApp dá a cada mensagem: é por ele que a Meta
+-- conta, depois, que uma mensagem não foi entregue.
+CREATE TABLE IF NOT EXISTS conversas (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  telefone     text NOT NULL,
+  de           text NOT NULL CHECK (de IN ('cliente', 'bot', 'equipe')),
+  texto        text NOT NULL DEFAULT '',
+  criada_em    timestamptz NOT NULL DEFAULT now(),
+  wamid        text UNIQUE,
+  situacao     text NOT NULL DEFAULT 'ok' CHECK (situacao IN ('ok', 'falhou')),
+  motivo       text,
+  solicitacao  text                          -- se é a resposta de um pedido, o número dele
+);
+CREATE INDEX IF NOT EXISTS conversas_telefone_idx ON conversas (telefone, id);
+CREATE INDEX IF NOT EXISTS conversas_criada_em_idx ON conversas (criada_em);
+
 -- ---------- Avisos para a equipe ----------
 -- Todo aviso é anotado aqui antes de sair. Se o e-mail estiver fora do ar,
 -- ele continua anotado e o workflow "equipe" tenta de novo.
 -- tipo: p = pedido novo, h = cliente quer uma pessoa, f = falha no bot,
+--       n = o cliente não recebeu uma mensagem,
 --       pronto = texto já montado (resumo do dia)
 CREATE TABLE IF NOT EXISTS avisos (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -153,6 +172,13 @@ DECLARE
 BEGIN
   IF o_tipo = 'f' AND EXISTS (
     SELECT 1 FROM avisos WHERE tipo = 'f' AND criado_em > now() - interval '30 minutes'
+  ) THEN
+    RETURN NULL;
+  END IF;
+  -- Não recebeu: a resposta de um pedido sempre avisa; o resto, um por cliente por hora
+  IF o_tipo = 'n' AND o_conteudo->>'importante' IS DISTINCT FROM 'true' AND EXISTS (
+    SELECT 1 FROM avisos WHERE tipo = 'n' AND criado_em > now() - interval '1 hour'
+      AND conteudo->>'telefone' = o_conteudo->>'telefone'
   ) THEN
     RETURN NULL;
   END IF;
@@ -272,4 +298,23 @@ BEGIN
   END IF;
   atual := CASE WHEN s.id IS NOT NULL THEN to_jsonb(s) END;
   RETURN NEXT;
+END $$;
+
+-- A Meta aceitou a mensagem, mas contou depois que não entregou. Os avisos dela
+-- podem se repetir ou chegar antes de a mensagem estar anotada: vale o primeiro.
+CREATE OR REPLACE FUNCTION anotar_nao_entregue(o_wamid text, o_telefone text, o_motivo text)
+RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE
+  c conversas;
+BEGIN
+  INSERT INTO conversas AS atual (telefone, de, wamid, situacao, motivo)
+  VALUES (o_telefone, 'bot', o_wamid, 'falhou', o_motivo)
+  ON CONFLICT (wamid) DO UPDATE SET situacao = 'falhou', motivo = excluded.motivo
+    WHERE atual.situacao <> 'falhou'
+  RETURNING * INTO c;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  RETURN anotar_aviso('n', o_wamid, jsonb_build_object(
+    'telefone', c.telefone, 'importante', c.solicitacao IS NOT NULL OR c.de = 'equipe'));
 END $$;
