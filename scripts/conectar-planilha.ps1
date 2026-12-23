@@ -1,4 +1,4 @@
-﻿# Liga o bot a uma planilha do Google. O passo a passo está no README.
+﻿# Liga o bot a uma planilha do Google. O passo a passo está em docs/CONECTAR.md.
 # Primeiro confere tudo; se houver problema, explica e não muda nada.
 #
 # Uso: scripts\conectar-planilha.ps1 -Chave C:\caminho\chave.json -Planilha "https://docs.google.com/spreadsheets/d/..."

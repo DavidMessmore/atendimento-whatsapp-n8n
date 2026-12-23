@@ -81,7 +81,7 @@ Escolha **um**:
 ./scripts/vps.sh dados planilha.xlsx                      # Excel modelo, guardado no banco
 ```
 
-Os arquivos vão para o servidor com `scp`, como na etapa 3. Como criar a chave está no [README](../README.md#usar-uma-planilha-do-google-no-lugar-do-banco). Depois de usar, apague a chave do servidor: o n8n já guardou uma cópia protegida.
+Os arquivos vão para o servidor com `scp`, como na etapa 3. Como criar a chave está no [CONECTAR.md](CONECTAR.md#usar-uma-planilha-do-google-no-lugar-do-banco). Depois de usar, apague a chave do servidor: o n8n já guardou uma cópia protegida.
 
 O `dados` **troca** o que estava no banco. Se houver erro no Excel, ele diz a linha e não muda nada.
 
@@ -93,7 +93,7 @@ Antes, teste a conversa pelo simulador: com a ponte da etapa 4 aberta, entre em 
 ./scripts/vps.sh whatsapp
 ```
 
-Ele pede os 4 dados da Meta (o [README](../README.md#ligar-no-whatsapp-de-verdade) mostra onde ficam), confere e registra o domínio sozinho. Use o token de um **usuário do sistema**, que não vence. O token de teste vence rápido.
+Ele pede os 4 dados da Meta (o [CONECTAR.md](CONECTAR.md#ligar-no-whatsapp-de-verdade) mostra onde ficam), confere e registra o domínio sozinho. Use o token de um **usuário do sistema**, que não vence. O token de teste vence rápido.
 
 ## 7. Conferir antes de entregar
 

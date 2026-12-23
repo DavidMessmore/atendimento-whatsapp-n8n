@@ -1,4 +1,4 @@
-﻿# Liga o bot ao WhatsApp (Cloud API da Meta). Passo a passo no README.
+﻿# Liga o bot ao WhatsApp (Cloud API da Meta). Passo a passo em docs/CONECTAR.md.
 # Pergunta os 4 dados, confere com a Meta e só então guarda no .env.
 # Depois chama o abrir-whatsapp.ps1.
 . (Join-Path $PSScriptRoot '_comum.ps1')
