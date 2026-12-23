@@ -25,3 +25,32 @@ DO $$ BEGIN
   ASSERT (SELECT situacao FROM mensagens_processadas WHERE mensagem_id = 'sem jeito') = 'desistiu';
   ASSERT EXISTS (SELECT 1 FROM falhas WHERE erro LIKE '%sem resposta%');
 END $$;
+
+\echo '- o mesmo envio repetido vira um pedido só'
+DO $$
+DECLARE
+  p jsonb := '{"tipo":"pedido","telefone":"5500900000001","itens_json":[{"nome":"Pão"}],"total":9,"chave":"[\"5500900000001\",\"a\"]"}';
+  um jsonb := gravar_solicitacao(p);
+  dois jsonb := gravar_solicitacao(p);
+BEGIN
+  ASSERT um->>'resultado' = 'nova' AND um->'aviso' IS NOT NULL;
+  ASSERT dois->>'resultado' = 'repetida' AND dois->'id' = um->'id';
+  ASSERT gravar_solicitacao(p || '{"chave":"[\"5500900000001\",\"b\"]"}')->>'resultado' = 'nova', 'pedido igual, mas novo, vale';
+END $$;
+
+\echo '- a última vaga é de um só, ao pedir e ao aceitar'
+DO $$
+DECLARE
+  p jsonb := '{"tipo":"agendamento","telefone":"5500900000001","data_hora_desejada":"2030-01-07T10:00:00-03:00","itens_json":[{"servico":"Corte","vagas":1,"capacidade":2}]}';
+  a text := gravar_solicitacao(p || '{"chave":"c1"}')->>'id';
+  b text := gravar_solicitacao(p || '{"chave":"c2"}')->>'id';
+BEGIN
+  ASSERT gravar_solicitacao(p || '{"chave":"c3"}')->>'resultado' = 'lotado';
+  ASSERT gravar_solicitacao(p || '{"chave":"c4","data_hora_desejada":"2030-01-07T11:00:00-03:00"}')->>'resultado' = 'nova', 'outro horário está livre';
+  UPDATE solicitacoes SET itens_json = '[{"servico":"Corte","vagas":1,"capacidade":1}]' WHERE id::text IN (a, b);
+  ASSERT (SELECT decidida->>'status' = 'confirmada' FROM decidir_solicitacao(a, 'aceitar', ''));
+  ASSERT (SELECT decidida IS NULL AND NOT lotado FROM decidir_solicitacao(a, 'recusar', '')), 'não decide duas vezes';
+  ASSERT (SELECT decidida IS NULL AND lotado FROM decidir_solicitacao(b, 'aceitar', '')), 'vaga cheia não é aceita sem querer';
+  ASSERT (SELECT decidida->>'status' = 'confirmada' FROM decidir_solicitacao(b, 'aceitar_mesmo', '')), 'a equipe pode encaixar';
+  ASSERT (SELECT decidida IS NULL AND atual IS NULL FROM decidir_solicitacao('999999', 'aceitar', ''));
+END $$;

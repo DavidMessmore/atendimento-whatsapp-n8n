@@ -44,10 +44,10 @@ test('página do pedido: formulário só enquanto espera', () => {
 });
 
 test('resposta ao cliente', () => {
-  const sim = a.respostaAoCliente(pedido, 'aceitar', '  troquei a baguete  ');
+  const sim = a.respostaAoCliente({ ...pedido, status: 'confirmada' }, '  troquei a baguete  ');
   assert.match(sim.texto, /^✅ \*Pedido nº 7 confirmado!\*\n\n2x Baguete[\s\S]*💬 Recado da equipe: troquei a baguete\n\nObrigado/);
-  assert.equal(a.respostaAoCliente(pedido, 'recusar', '').texto, '😕 Não vamos conseguir atender o pedido nº 7.\n\nSe quiser, faça um novo pedido escrevendo *menu*.');
-  assert.equal(a.respostaAoCliente(pedido, 'recusar', 'x'.repeat(500)).texto.match(/x+/)[0].length, 300);
+  assert.equal(a.respostaAoCliente({ ...pedido, status: 'recusada' }, '').texto, '😕 Não vamos conseguir atender o pedido nº 7.\n\nSe quiser, faça um novo pedido escrevendo *menu*.');
+  assert.equal(a.respostaAoCliente({ ...pedido, status: 'recusada' }, 'x'.repeat(500)).texto.match(/x+/)[0].length, 300);
 });
 
 test('custo do mês e alertas', () => {
@@ -77,8 +77,8 @@ test('reserva e agendamento: palavras certas para a equipe e para o cliente', ()
   const aviso = a.avisoDePedido(reserva, { negocio, link: 'http://x' });
   assert.equal(aviso.assunto, '🛎️ Reserva nº 9: Mesa para 4 pessoas · 19/12 às 20:00 · Bia');
   assert.ok(!aviso.texto.includes('Total') && !aviso.texto.includes('Retirar'));
-  assert.equal(a.respostaAoCliente(reserva, 'aceitar', '').texto, '✅ *Reserva nº 9 confirmada!*\n\nMesa para 4 pessoas\nPara: 19/12 às 20:00\n\nObrigado! Qualquer coisa, é só chamar por aqui.');
-  assert.match(a.respostaAoCliente(reserva, 'recusar', '').texto, /^😕 Não vamos conseguir atender a reserva nº 9\.[\s\S]*escolha outro horário/);
+  assert.equal(a.respostaAoCliente({ ...reserva, status: 'confirmada' }, '').texto, '✅ *Reserva nº 9 confirmada!*\n\nMesa para 4 pessoas\nPara: 19/12 às 20:00\n\nObrigado! Qualquer coisa, é só chamar por aqui.');
+  assert.match(a.respostaAoCliente({ ...reserva, status: 'recusada' }, '').texto, /^😕 Não vamos conseguir atender a reserva nº 9\.[\s\S]*escolha outro horário/);
   assert.equal(a.textoDaDecisao({ ...reserva, status: 'confirmada' }), 'Reserva nº 9 aceita.');
   assert.equal(a.textoDaDecisao({ ...reserva, tipo: 'agendamento', status: 'recusada' }), 'Agendamento nº 9 recusado.');
   assert.match(a.paginaDoPedido({ ...reserva, status: 'confirmada' }, {}), /Esta reserva já foi <b>aceito/);

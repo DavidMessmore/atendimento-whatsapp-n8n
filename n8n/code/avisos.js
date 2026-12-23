@@ -140,17 +140,18 @@ button.recusar{background:#a33}textarea{width:100%;min-height:70px;font:inherit}
 
 const STATUS = { aguardando_confirmacao: 'aguardando', confirmada: 'aceito ✅', recusada: 'recusado ❌', concluida: 'concluído', cancelada: 'cancelado' };
 
-function paginaDoPedido(s, campos) {
+function paginaDoPedido(s, campos, lotado = false) {
   const lista = linhasDoPedido(s).map((l) => `<li>${escapar(l)}</li>`).join('');
   const topo = `<p>Cliente: <b>${escapar(s.nome ?? '')}</b> (${escapar(s.telefone)})</p><ul>${lista}</ul>`;
   if (s.status !== 'aguardando_confirmacao') {
     return pagina(rotulo(s), `${topo}<p class="caixa">${tipoDe(s).o === 'a' ? 'Esta' : 'Este'} ${tipoDe(s).nome.toLowerCase()} já foi <b>${escapar(STATUS[s.status] ?? s.status)}</b>.</p>`);
   }
   const ocultos = Object.entries(campos).map(([nome, valor]) => `<input type="hidden" name="${nome}" value="${escapar(valor)}">`).join('');
-  return pagina(rotulo(s), `${topo}
+  const aceitar = lotado ? '<button name="decisao" value="aceitar_mesmo">Aceitar mesmo assim</button>' : '<button name="decisao" value="aceitar">Aceitar</button>';
+  return pagina(rotulo(s), `${topo}${lotado ? '<p class="caixa aviso">Este horário já está cheio: as vagas foram confirmadas para outros clientes. Nada foi decidido ainda.</p>' : ''}
     <form method="post" class="caixa">${ocultos}
       <label>Recado para o cliente (opcional)<br><textarea name="recado" maxlength="300" placeholder="${s.tipo && s.tipo !== 'pedido' ? 'Ex.: deixamos a mesa perto da janela' : 'Ex.: acabou a baguete, mandamos pão francês no lugar'}"></textarea></label>
-      <p><button name="decisao" value="aceitar">Aceitar</button> <button name="decisao" value="recusar" class="recusar">Recusar</button></p>
+      <p>${aceitar} <button name="decisao" value="recusar" class="recusar">Recusar</button></p>
     </form>`);
 }
 
@@ -187,12 +188,12 @@ function painel(itens, { falhas = [], avisos_presos: presos = 0 } = {}) {
 
 // ---------- Resposta ao cliente ----------
 
-function respostaAoCliente(s, decisao, recado) {
+function respostaAoCliente(s, recado) {
   const extra = String(recado ?? '').trim().slice(0, 300);
   const recadoDaEquipe = extra ? `💬 Recado da equipe: ${extra}` : '';
   const t = tipoDe(s);
   const confirmado = t.o === 'a' ? 'confirmada' : 'confirmado';
-  if (decisao === 'aceitar') {
+  if (s.status === 'confirmada') {
     return { tipo: 'texto', texto: [`✅ *${rotulo(s)} ${confirmado}!*`, linhasDoPedido(s).join('\n'), recadoDaEquipe, 'Obrigado! Qualquer coisa, é só chamar por aqui.'].filter(Boolean).join('\n\n') };
   }
   const novo = s.tipo && s.tipo !== 'pedido' ? 'escolha outro horário' : 'faça um novo pedido';

@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS solicitacoes (
 ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS canal text NOT NULL DEFAULT 'whatsapp';
 ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS decidida_em timestamptz;
 ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS mensagem_da_equipe text;
+-- Identifica o envio: o mesmo carrinho, enviado de novo, não vira outro pedido
+ALTER TABLE solicitacoes ADD COLUMN IF NOT EXISTS chave text;
+CREATE UNIQUE INDEX IF NOT EXISTS solicitacoes_chave_idx ON solicitacoes (md5(chave));
 CREATE INDEX IF NOT EXISTS solicitacoes_telefone_idx ON solicitacoes (telefone);
 CREATE INDEX IF NOT EXISTS solicitacoes_status_idx   ON solicitacoes (status, data_hora_desejada);
 
@@ -191,4 +194,82 @@ BEGIN
     WHERE (situacao = 'recebida' AND mexida_em < now() - interval '2 minutes')
        OR (situacao = 'atendendo' AND mexida_em < now() - interval '5 minutes')
     ORDER BY processada_em LIMIT 20;
+END $$;
+
+-- Quantas vagas de um horário já têm dono. "menos" deixa um pedido de fora da conta.
+CREATE OR REPLACE FUNCTION vagas_tomadas(o_servico text, o_momento timestamptz, os_status text[], menos bigint DEFAULT NULL)
+RETURNS bigint LANGUAGE sql STABLE AS $$
+  SELECT coalesce(sum(coalesce((itens_json->0->>'vagas')::int, 1)), 0) FROM solicitacoes
+  WHERE tipo IN ('reserva', 'agendamento') AND data_hora_desejada = o_momento
+    AND lower(itens_json->0->>'servico') = lower(o_servico)
+    AND status = ANY (os_status) AND id IS DISTINCT FROM menos;
+$$;
+
+-- Fecha a porta de UM horário até o fim da gravação: dois clientes no mesmo
+-- segundo passam um de cada vez, e o segundo já vê a vaga do primeiro.
+CREATE OR REPLACE FUNCTION trancar_horario(o_servico text, o_momento timestamptz)
+RETURNS void LANGUAGE sql AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended(lower(o_servico) || '|' || extract(epoch FROM o_momento), 0));
+$$;
+
+-- Grava um pedido, reserva ou agendamento e anota o aviso à equipe, tudo junto.
+-- resultado: nova, repetida (o mesmo envio de novo) ou lotado (a vaga acabou)
+CREATE OR REPLACE FUNCTION gravar_solicitacao(p jsonb)
+RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+  item jsonb := p->'itens_json'->0;
+  momento timestamptz := (p->>'data_hora_desejada')::timestamptz;
+  a_chave text := p->>'chave';
+  s solicitacoes;
+BEGIN
+  IF p->>'tipo' <> 'pedido' THEN
+    PERFORM trancar_horario(item->>'servico', momento);
+  END IF;
+  SELECT * INTO s FROM solicitacoes WHERE md5(chave) = md5(a_chave);
+  IF FOUND THEN
+    RETURN jsonb_build_object('id', s.id, 'status', s.status, 'resultado', 'repetida');
+  END IF;
+  IF p->>'tipo' <> 'pedido' AND (item->>'capacidade')::int <
+     coalesce((item->>'vagas')::int, 1) + vagas_tomadas(item->>'servico', momento, '{aguardando_confirmacao,confirmada}') THEN
+    RETURN jsonb_build_object('resultado', 'lotado');
+  END IF;
+  INSERT INTO solicitacoes
+    (tipo, telefone, nome, itens_json, total, entrega_tipo, endereco, data_hora_desejada, origem, observacoes, canal, chave)
+  VALUES (p->>'tipo', p->>'telefone', p->>'nome', p->'itens_json', (p->>'total')::numeric, p->>'entrega_tipo',
+    p->>'endereco', momento, coalesce(p->>'origem', 'basico'), p->>'observacoes', coalesce(p->>'canal', 'whatsapp'), a_chave)
+  ON CONFLICT (md5(chave)) DO NOTHING RETURNING * INTO s;
+  IF NOT FOUND THEN  -- o mesmo envio, no mesmo instante
+    SELECT * INTO s FROM solicitacoes WHERE md5(chave) = md5(a_chave);
+    RETURN jsonb_build_object('id', s.id, 'status', s.status, 'resultado', 'repetida');
+  END IF;
+  RETURN jsonb_build_object('id', s.id, 'status', s.status, 'resultado', 'nova', 'aviso', anotar_aviso('p', s.id::text));
+END $$;
+
+-- Aceitar ou recusar. Só vale uma vez: clicar de novo não decide de novo.
+-- Aceitar confere a vaga outra vez; "aceitar_mesmo" é a equipe decidindo encaixar.
+CREATE OR REPLACE FUNCTION decidir_solicitacao(o_id text, a_decisao text, o_recado text)
+RETURNS TABLE (decidida jsonb, atual jsonb, lotado boolean) LANGUAGE plpgsql AS $$
+DECLARE
+  s solicitacoes;
+  item jsonb;
+BEGIN
+  lotado := false;
+  SELECT * INTO s FROM solicitacoes WHERE id::text = o_id FOR UPDATE;
+  item := s.itens_json->0;
+  IF s.status = 'aguardando_confirmacao' AND a_decisao IN ('aceitar', 'aceitar_mesmo', 'recusar') THEN
+    IF a_decisao = 'aceitar' AND s.tipo <> 'pedido' THEN
+      PERFORM trancar_horario(item->>'servico', s.data_hora_desejada);
+      lotado := coalesce((item->>'capacidade')::int < coalesce((item->>'vagas')::int, 1)
+        + vagas_tomadas(item->>'servico', s.data_hora_desejada, '{confirmada}', s.id), false);
+    END IF;
+    IF NOT lotado THEN
+      UPDATE solicitacoes
+      SET status = CASE WHEN a_decisao = 'recusar' THEN 'recusada' ELSE 'confirmada' END,
+          decidida_em = now(), mensagem_da_equipe = nullif(left(o_recado, 300), '')
+      WHERE id = s.id RETURNING * INTO s;
+      decidida := to_jsonb(s);
+    END IF;
+  END IF;
+  atual := CASE WHEN s.id IS NOT NULL THEN to_jsonb(s) END;
+  RETURN NEXT;
 END $$;

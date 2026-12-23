@@ -5,7 +5,7 @@
 SELECT 'pedidos sem identificação: ' || count(*) FROM solicitacoes WHERE telefone = :'cliente';
 
 UPDATE solicitacoes
-SET telefone = 'apagado', nome = NULL, endereco = NULL, observacoes = NULL, mensagem_da_equipe = NULL,
+SET telefone = 'apagado', nome = NULL, endereco = NULL, observacoes = NULL, mensagem_da_equipe = NULL, chave = NULL,
     -- Sem telefone não dá mais para responder: libera a vaga, se houver
     status = CASE WHEN status = 'aguardando_confirmacao' THEN 'cancelada' ELSE status END
 WHERE telefone = :'cliente';

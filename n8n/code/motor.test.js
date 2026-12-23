@@ -43,7 +43,7 @@ test('sessão expira em 30 minutos e perde o carrinho', () => {
   const carrinho = { itens: [{ id: 'PAO02', qtd: 2 }] };
   const viva = conversar({ texto: 'menu' }, { sessao: { carrinho, atualizado_em: haMinutos(29) } });
   assert.equal(viva.decisao.acao, 'menu');
-  assert.deepEqual(viva.nova_sessao.carrinho, carrinho);
+  assert.deepEqual(viva.nova_sessao.carrinho.itens, carrinho.itens);
   const expirada = conversar({ texto: 'menu' }, { sessao: { carrinho, atualizado_em: haMinutos(30) } });
   assert.equal(expirada.decisao.acao, 'boas_vindas');
   assert.deepEqual(expirada.nova_sessao.carrinho, {});

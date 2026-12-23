@@ -192,6 +192,12 @@ function horariosDaAgenda(agenda, { servico, dia, minimo, ocupadas = [], vagas =
   return [...livres].sort();
 }
 
+// Quantas vagas esse horário tem ao todo, livres ou não
+function capacidadeDoHorario(agenda, servico, quando) {
+  const faixas = agenda.filter((faixa) => horariosDaAgenda([faixa], { servico, dia: quando.slice(0, 10), minimo: 0 }).includes(quando));
+  return Math.max(1, ...faixas.map(({ capacidade }) => Number(capacidade)));
+}
+
 // Os próximos dias com pelo menos um horário livre
 function diasDaAgenda(agenda, opcoes) {
   const dias = [];
@@ -212,4 +218,4 @@ function nomeDoDia(data, agora) {
   return `${nome} (${dia.slice(8, 10)}/${dia.slice(5, 7)})`;
 }
 
-module.exports = { DIA, DIAS, MINUTO, servicosDaAgenda, horariosDaAgenda, diasDaAgenda, sugerirHorario, normalizar, cortar, lerQuantidade, lerHora, emCentavos, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, problemaDoHorario, nomeDoDia, escreverLocal, lerLocal }; // @so-testes
+module.exports = { DIA, DIAS, MINUTO, servicosDaAgenda, horariosDaAgenda, capacidadeDoHorario, diasDaAgenda, sugerirHorario, normalizar, cortar, lerQuantidade, lerHora, emCentavos, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, problemaDoHorario, nomeDoDia, escreverLocal, lerLocal }; // @so-testes

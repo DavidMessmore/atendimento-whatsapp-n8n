@@ -121,7 +121,7 @@ roteiro('pedido completo com entrega', { maximo: 6 }, () => {
   assert.equal(c.solicitacoes.length, 0, 'nada é gravado antes de confirmar');
   c.clicar('Enviar pedido');
   assert.match(c.texto, /Recebemos/);
-  assert.deepEqual(c.solicitacoes, [{
+  assert.deepEqual(c.solicitacoes.map(({ chave, ...resto }) => resto), [{
     tipo: 'pedido', telefone: '5500900000001', nome: 'João Silva',
     itens_json: [
       { id: 'PAO', nome: 'Pão de queijo', unidade: 'un', quantidade: 10, preco: 4.5, subtotal: 45 },
@@ -392,9 +392,9 @@ roteiro('reserva de mesa só com toques', { maximo: 6 }, () => {
   assert.equal(c.solicitacoes.length, 0, 'nada é gravado antes de enviar');
   c.clicar('Enviar reserva');
   assert.match(c.texto, /Recebemos o seu pedido de reserva![\s\S]*A reserva só vale depois dessa confirmação/);
-  assert.deepEqual(c.solicitacoes, [{
+  assert.deepEqual(c.solicitacoes.map(({ chave, ...resto }) => resto), [{
     tipo: 'reserva', telefone: '5500900000001', nome: 'Maria Teste',
-    itens_json: [{ servico: 'Mesa', nome: 'Mesa para 4 pessoas', quantidade: 1, vagas: 4, pessoas: 4 }],
+    itens_json: [{ servico: 'Mesa', nome: 'Mesa para 4 pessoas', quantidade: 1, vagas: 4, capacidade: 30, pessoas: 4 }],
     total: null, entrega_tipo: null, endereco: null, data_hora_desejada: '2026-12-17T20:00:00-03:00',
     origem: 'basico', canal: 'whatsapp', observacoes: null,
   }]);
@@ -421,6 +421,25 @@ roteiro('horário lotado não aparece e não é aceito', () => {
   c.clicar('Enviar reserva');
   assert.equal(c.solicitacoes.length, 0);
   assert.match(c.texto, /Esse horário não está livre/);
+});
+
+roteiro('o mesmo envio repetido tem a mesma chave; um pedido novo, outra', () => {
+  const c = noRestaurante().clicar('Reservar mesa').escrever('4 pessoas, sábado 20h');
+  const [{ id }] = c.opcoes;
+  const antes = JSON.parse(JSON.stringify(c.sessao));
+  c.id(id);
+  assert.equal(c.sessao.carrinho.marca, undefined, 'depois de enviado, a marca sai');
+  // O banco caiu depois de gravar e antes de salvar a conversa: o cliente toca de novo
+  c.sessao = antes;
+  c.ocupadas = [{ servico: 'Mesa', quando: '2026-12-19T20:00', vagas: 40, marca: antes.carrinho.marca }];
+  c.id(id);
+  assert.match(c.texto, /Recebemos/, 'a vaga dele mesmo não atrapalha');
+  assert.equal(c.solicitacoes[1].chave, c.solicitacoes[0].chave);
+  // Depois, outra reserva igual: é um pedido novo
+  c.agora = '2026-12-16T15:10:00.000-03:00';
+  c.ocupadas = [];
+  c.id('reservar').escrever('4 pessoas, sábado 20h').id(id);
+  assert.notEqual(c.solicitacoes[2].chave, c.solicitacoes[0].chave);
 });
 
 roteiro('reserva: limites e voltas', () => {
@@ -463,7 +482,7 @@ roteiro('agendamento só com toques', { maximo: 6 }, () => {
   assert.match(c.texto, /Confira o seu agendamento\*\n\n📅 Corte feminino\n👤 Nome: Maria Teste/);
   c.clicar('Enviar agendamento');
   assert.match(c.texto, /O agendamento só vale depois dessa confirmação/);
-  assert.deepEqual(c.solicitacoes[0].itens_json, [{ servico: 'Corte feminino', nome: 'Corte feminino', quantidade: 1, vagas: 1 }]);
+  assert.deepEqual(c.solicitacoes[0].itens_json, [{ servico: 'Corte feminino', nome: 'Corte feminino', quantidade: 1, vagas: 1, capacidade: 2 }]);
   assert.equal(c.solicitacoes[0].tipo, 'agendamento');
 });
 

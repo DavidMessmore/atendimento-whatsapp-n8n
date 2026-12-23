@@ -169,7 +169,7 @@ const consultas = {
 
 // Linha da aba "solicitacoes": uma cópia do pedido para o dono acompanhar
 function linhaDaSolicitacao({ id, status }, solicitacao, criadaEm) {
-  const { itens_json = [], ...resto } = solicitacao;
+  const { itens_json = [], chave, ...resto } = solicitacao; // a chave é só para o banco
   const naPlanilha = (momento) => String(momento ?? '').slice(0, 16).replace(/^(\d{4})-(\d\d)-(\d\d)T/, '$3/$2/$1 ');
   return {
     ...Object.fromEntries(Object.entries(resto).map(([coluna, valor]) => [coluna, valor ?? ''])),

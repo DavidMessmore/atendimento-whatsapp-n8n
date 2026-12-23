@@ -11,7 +11,7 @@
 //
 // ECONOMIA: a Meta cobra por mensagem entregue. Por isso cada turno é UMA
 // mensagem, com texto e botões juntos, e as perguntas vêm agrupadas.
-const { normalizar, cortar, lerQuantidade, lerHora, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, sugerirHorario, problemaDoHorario, nomeDoDia, MINUTO, lerLocal, servicosDaAgenda, horariosDaAgenda, diasDaAgenda } = require('./calculos.js'); // @so-testes
+const { normalizar, cortar, lerQuantidade, lerHora, dinheiro, calcularPedido, estaAberto, primeiroMomento, horariosDoDia, diasDisponiveis, sugerirHorario, problemaDoHorario, nomeDoDia, MINUTO, lerLocal, servicosDaAgenda, horariosDaAgenda, capacidadeDoHorario, diasDaAgenda } = require('./calculos.js'); // @so-testes
 const { lerItens, procurarItem, lerDados, limparNome } = require('./leitura.js'); // @so-testes
 
 const MINUTOS_DE_SESSAO = 30;
@@ -99,6 +99,12 @@ function sessaoVale(sessao, agora) {
 
 function carrinhoDaSessao(sessao, agora) {
   return JSON.parse(JSON.stringify((sessaoVale(sessao, agora) && sessao.carrinho) || {}));
+}
+
+// Dois envios com a mesma chave são o mesmo pedido: o banco grava um só. A
+// "marca" é a hora em que o carrinho nasceu; um pedido novo, mesmo igual, tem outra.
+function chaveDoEnvio(ctx, conteudo) {
+  return JSON.stringify([ctx.telefone, ctx.carrinho.marca ?? '', conteudo]);
 }
 
 // Os ids dos botões guardam tudo que é preciso ("cat:2:Pães" = página 2 de
@@ -693,8 +699,9 @@ const TELAS_DA_RESERVA = {
       tipo: r.tipo,
       telefone: ctx.telefone,
       nome: nomeDoCliente(ctx),
-      // "vagas" é quanto da capacidade este pedido ocupa
-      itens_json: [{ servico: r.servico, nome: descricaoDaReserva(r), quantidade: 1, vagas: r.tipo === 'reserva' ? r.pessoas : 1, ...(r.tipo === 'reserva' ? { pessoas: r.pessoas } : {}) }],
+      // "vagas" é quanto da capacidade este pedido ocupa. O banco confere as duas
+      // de novo na hora de gravar: outro cliente pode ter chegado no mesmo segundo.
+      itens_json: [{ servico: r.servico, nome: descricaoDaReserva(r), quantidade: 1, vagas: r.tipo === 'reserva' ? r.pessoas : 1, capacidade: capacidadeDoHorario(ctx.dados, r.servico, r.quando), ...(r.tipo === 'reserva' ? { pessoas: r.pessoas } : {}) }],
       total: null,
       entrega_tipo: null,
       endereco: null,
@@ -702,8 +709,10 @@ const TELAS_DA_RESERVA = {
       origem: 'basico',
       canal: ctx.canal,
       observacoes: null,
+      chave: chaveDoEnvio(ctx, [r.servico, r.pessoas, r.quando]),
     };
     delete carrinho.reserva;
+    delete carrinho.marca;
     const O = o.toUpperCase();
     return {
       ...tela('menu', texto(juntar(
@@ -996,6 +1005,7 @@ const TELAS = {
       origem: 'basico',
       canal: ctx.canal,
       observacoes: taxa > 0 ? `Taxa de entrega: ${dinheiro(taxa)}` : null,
+      chave: chaveDoEnvio(ctx, [linhas.map(({ id, qtd, preco }) => [id, qtd, preco]), tipo, ondeEntregar(carrinho), quando]),
     };
     ctx.carrinho = {};
     return {
@@ -1010,12 +1020,16 @@ const TELAS = {
 function montar({ telefone, mensagem, sessao, agora }, { decisao, dados, negocio, ocupadas = [] }) {
   const canal = mensagem.canal ?? 'whatsapp';
   const ctx = { ...decisao, telefone, canal, nome_perfil: mensagem.nome_perfil, agora, negocio, dados, ocupadas, carrinho: carrinhoDaSessao(sessao, agora) };
+  // A vaga que este mesmo envio já pegou (caiu algo depois de gravar) não conta como de outro
+  ctx.ocupadas = ocupadas.filter(({ marca }) => !marca || marca !== ctx.carrinho.marca);
   const { estado, resposta, solicitacao = null, atendente: chamou } = TELAS[decisao.acao](ctx);
+  const { carrinho } = ctx;
+  if ((carrinho.itens?.length > 0 || carrinho.reserva) && !carrinho.marca) carrinho.marca = agora;
   // Quem estava com uma pessoa e voltou a mexer no menu sai do modo humano
   const atendente = chamou ?? (sessao?.humano && decisao.acao !== 'silencio' ? 'liberar' : null);
   // "respostas" é uma lista por contrato, mas sai sempre com uma só (economia),
   // ou nenhuma quando uma pessoa está atendendo
-  return { respostas: resposta ? [resposta] : [], solicitacao, atendente, nova_sessao: { telefone, estado, carrinho: ctx.carrinho } };
+  return { respostas: resposta ? [resposta] : [], solicitacao, atendente, nova_sessao: { telefone, estado, carrinho } };
 }
 
 module.exports = { decidir, montar, LIMITE }; // @so-testes
