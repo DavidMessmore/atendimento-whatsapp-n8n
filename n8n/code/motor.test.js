@@ -154,3 +154,19 @@ test('textos longos são cortados no limite do WhatsApp', () => {
   assert.equal(Array.from(opcao.titulo).length, 24);
   assert.equal(Array.from(opcao.descricao).length, 72);
 });
+
+test('no resumo da reserva e do agendamento, mudar só a hora não muda o dia', () => {
+  const casos = [
+    ['restaurante', { tipo: 'reserva', servico: 'Mesa', pessoas: 4 }, 'Mesa', '20:00', '20h30', '20:30'],
+    ['salao', { tipo: 'agendamento', servico: 'Escova' }, 'Escova', '10:00', '11h', '11:00'],
+  ];
+  for (const [perfil, reserva, servico, antes, escrito, depois] of casos) {
+    const doPerfil = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, `../../config/negocios/${perfil}/negocio.json`), 'utf8'));
+    const agenda = [0, 1, 2, 3, 4, 5, 6].map((dia_semana) => ({ servico, dia_semana, hora_inicio: '09:00', hora_fim: '23:00', intervalo_min: 30, capacidade: 30 }));
+    const agora = '2026-12-22T10:00:00.000-03:00';
+    const sessao = { estado: 'r_resumo', atualizado_em: agora, carrinho: { nome: 'Bia', reserva: { ...reserva, dia: '2026-12-26', quando: `2026-12-26T${antes}` } } };
+    const entrada = { telefone: '5500900000001', mensagem: { texto: escrito, nome_perfil: 'Bia' }, sessao, agora };
+    const saiu = montar(entrada, { decisao: decidir({ ...entrada, negocio: doPerfil }), dados: agenda, negocio: doPerfil });
+    assert.equal(saiu.nova_sessao.carrinho.reserva.quando, `2026-12-26T${depois}`, perfil);
+  }
+});

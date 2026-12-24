@@ -613,7 +613,8 @@ function lerTextoDaReserva(ctx) {
     const comVaga = lido.hora && !lido.dia && r.servico && (r.tipo === 'agendamento' || r.pessoas)
       ? diasDaAgenda(ctx.dados, opcoesDaAgenda(ctx)).find((dia) => livresNoDia(ctx, dia).includes(`${dia}T${lido.hora}`))
       : null;
-    r.dia = lido.dia ?? (estado === 'r_hora' ? r.dia : null) ?? comVaga ?? r.dia ?? agora.slice(0, 10);
+    // Já tinha escolhido o dia e mudou só a hora: o dia continua o mesmo
+    r.dia = lido.dia ?? (['r_hora', 'r_resumo'].includes(estado) ? r.dia : null) ?? comVaga ?? r.dia ?? agora.slice(0, 10);
     if (lido.hora) r.quando = `${r.dia}T${lido.hora}`;
     else delete r.quando;
   }
