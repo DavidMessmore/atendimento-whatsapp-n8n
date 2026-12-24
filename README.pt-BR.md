@@ -1,6 +1,6 @@
 # Atendimento automático no WhatsApp
 
-**Português** | [English](README.en.md)
+[English](README.md) | **Português**
 
 Um bot que atende os clientes de um pequeno negócio pelo WhatsApp: mostra o cardápio, anota pedidos, reserva mesa, agenda horário e tira dúvidas. **Quem confirma é sempre uma pessoa.**
 
@@ -108,7 +108,7 @@ Para desligar sem perder nada: `.\scripts\parar.ps1`.
 
 Os testes foram **locais, no Docker, sem usar nenhuma conta comercial**:
 
-- 115 testes automáticos das regras: menu, total, taxas, horários e links. Mais os do banco: pedido repetido, última vaga e avisos.
+- 116 testes automáticos das regras: menu, total, taxas, horários e links. Mais os do banco: pedido repetido, última vaga e avisos.
 - Falhas provocadas de propósito: banco, n8n, e-mail e WhatsApp fora do ar no meio de um pedido.
 - Conversas completas nos três exemplos, com WhatsApp, e-mail e Slack simulados no formato da documentação oficial.
 - Google Sheets com uma planilha real. A agenda foi testada com uma versão simulada do Google.

@@ -1,6 +1,6 @@
 # WhatsApp customer service bot
 
-[Português](README.md) | **English**
+**English** | [Português](README.pt-BR.md)
 
 A bot that serves a small business's customers on WhatsApp: it shows the menu, takes orders, books tables, schedules appointments and answers common questions. **A person always makes the final confirmation.**
 
@@ -106,7 +106,7 @@ To stop without losing anything: `.\scripts\parar.ps1`.
 
 The tests were **local, in Docker, with no business account**:
 
-- 115 automated tests of the rules: menu, total, fees, times and links. Plus the database ones: repeated order, last free slot and notices.
+- 116 automated tests of the rules: menu, total, fees, times and links. Plus the database ones: repeated order, last free slot and notices.
 - Failures caused on purpose: database, n8n, email and WhatsApp going down in the middle of an order.
 - Full conversations in the three examples, with WhatsApp, email and Slack simulated in the format of the official documentation.
 - Google Sheets with a real spreadsheet. The schedule was tested with a simulated version of Google.
@@ -120,6 +120,19 @@ The tests were **local, in Docker, with no business account**:
 - It uses only the official WhatsApp API, and refuses messages without Meta's signature.
 - The n8n editor, the dashboard and the simulator are never open to the internet.
 - There is a command to delete a customer's data on request (LGPD, Brazil's data protection law).
+
+## Guides
+
+In Portuguese:
+
+| Guide | What for |
+|---|---|
+| [COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md) | Understand the workflows |
+| [PERSONALIZAR.md](docs/PERSONALIZAR.md) | Adapt it to another business |
+| [CONECTAR.md](docs/CONECTAR.md) | Connect the spreadsheet, WhatsApp and the notices |
+| [IMPLANTACAO.md](docs/IMPLANTACAO.md) | Install it on a server |
+| [REFERENCIA.md](docs/REFERENCIA.md) | Commands, rules and common problems |
+| [SPEC-1](docs/specs/SPEC-1-plano-basico.md) | The full project plan |
 
 ## What can still improve
 
